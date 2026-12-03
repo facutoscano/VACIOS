@@ -1,0 +1,784 @@
+#!/usr/bin/env python3
+"""
+paper_figures.py -- figures for the WHVoidsCMB paper (CMB lensing around WH and BOSS voids).
+
+Reads the `Data_FullRun_*.pkl` files written by S1_voids_parallel / Websky.py and builds
+the paper figures in PNG and PDF. Self-contained: needs only numpy, scipy and matplotlib
+(healpy/astropy are NOT needed). The net profile and its errors are recomputed here with
+exactly the same definitions as `Functions_module.net_signal`.
+
+Usage
+-----
+    python paper_figures.py                 # every figure in CONFIG['figures']
+    python paper_figures.py --figs 2 7      # only some of them
+    python paper_figures.py --data_dir ... --websky_dir ... --out_dir ...
+
+Everything that changes a figure lives in CONFIG below.
+
+Figures
+-------
+ 1  Stacked convergence stamps (WH, BOSS or both), circles at 1 and 2 R_v.
+ 2  Planck PR4 profiles, WH and BOSS (2 rows), each with S/N below.
+ 3  ACT and PR4 on the ACT x PR4 coverage, WH and BOSS, S/N below.
+ 4  WH profiles for every Planck lensing product on their common coverage.
+ 5  Profile estimator test: gnomonic stamps vs HEALPix pixels.
+ 6  Websky: noiseless and observed-like profiles in the PR4 and ACT footprints.
+ 7  Data vs Websky, PR4 (WH | BOSS), S/N (or residual) below.
+ 8  Data vs Websky, ACT footprint (WH | BOSS), S/N (or residual) below.
+
+A text file `figure_stats.txt` with the statistics of every curve drawn (chi^2 against
+zero, PTE, Gaussian-equivalent significance, chi^2 of data vs Websky) is written next to
+the figures. Numbers are NOT printed on the figures.
+"""
+import argparse
+import glob
+import os
+import pickle
+import warnings
+
+import numpy as np
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch, Circle
+from scipy.stats import chi2 as chi2_dist, norm
+from scipy.ndimage import gaussian_filter
+
+# =====================================================================================
+# CONFIG
+# =====================================================================================
+CONFIG = {
+    # ---- paths (milan01 layout: Results/lensing and Results/websky/lensing) ----------
+    'data_dir':   '/home/ftoscano/Doctorado/Proyectos/WHVoidsCMB/Results/lensing',
+    'websky_dir': '/home/ftoscano/Doctorado/Proyectos/WHVoidsCMB/Results/websky/lensing',
+    'out_dir':    '/home/ftoscano/Doctorado/Proyectos/WHVoidsCMB/Results/paper_figures',
+
+    'figures': [1, 2, 3, 4, 5, 6, 7, 8],
+    'formats': ('pdf', 'png'),
+    'dpi_png': 300,
+
+    # ---- which runs --------------------------------------------------------------------
+    # selection token in the run-folder names (seed merge, z, R, max_Rvoid, delta cut)
+    'selection': 'merge100e8f0.4_z0.1-0.5_r35-70_maxRv2.5_d23all',
+    # profile estimator of the data runs in Figs 1-3, 7, 8: 'hpx' (HEALPix) or 'stamp'
+    'method': 'hpx',
+    'websky_noise_seed': 100,          # obsPR4s<seed> in the Websky folder names
+
+    # ---- statistics --------------------------------------------------------------------
+    # Error bars and S/N use this error:
+    #   'jk'   : jackknife + uncertainty of <randoms> (the `err` of net_signal; default)
+    #   'rand' : 1 sigma of one random stack x sqrt(1+1/N_rand) (diag of the chi^2 cov)
+    'error_kind': 'jk',
+    'kappa_scale': 1e3,                # plot kappa in units of 10^-3
+
+    # ---- style -------------------------------------------------------------------------
+    'use_tex': False,                  # True needs latex + cm-super + dvipng
+    'font_size': 8,
+    'col_width': 3.4,                  # PRD single column [in]
+    'page_width': 7.0,                 # PRD two columns   [in]
+    'x_offset': 0.018,                 # horizontal shift between overlapping data sets [r/R_v]
+    'snr_ylim': (-4.5, 4.5),
+    'colors': {                        # Okabe-Ito (colour-blind safe); black = reference
+        'ref': 'k', 'PR4': 'k', 'ACT': '#D55E00', 'PR4xACT': '#0072B2',
+        'ws_obs': '#009E73', 'ws_raw': '#CC79A7', 'ws_full': '0.35', 'ws_fg': '#E69F00',
+        'band': '0.82',
+    },
+    'labels': {
+        'WH': 'WH', 'BOSS': 'BOSS',
+        'PLANCK_PR4': 'Planck PR4', 'PLANCK_PR3': 'Planck PR3', 'PLANCK_inhom': 'PR3 inhom.',
+        'PLANCK_SZ': 'PR3 no SZ mask', 'PLANCK_SZ_deproj': 'PR3 tSZ-deproj.',
+        'PLANCK_CIBcomb': 'PR3 CIB-comb.', 'ACT': 'ACT DR6',
+    },
+    'show_N': True,                    # append (N = ...) to the legend entries of data
+
+    # ---- per-figure options --------------------------------------------------------------
+    'fig1': {
+        'catalogs': 'both',            # 'WH', 'BOSS' or 'both'
+        'cmb': 'PLANCK_PR4',           # map of the stamps (same run as Fig. 2)
+        'cov': '',                     # '' (own mask), 'covACTxPR4', 'covAllPlanck'
+        'cmap': 'RdBu_r',              # diverging, centred on 0
+        'subtract_randoms': True,      # subtract <randoms>(r) interpolated on the stamp
+        'smooth_rv': 0.0,              # Gaussian smoothing for display, sigma in R_v (0: none)
+        'shared_scale': True,          # same colour scale for WH and BOSS
+        'vlim': None,                  # |kappa|x1e3 limit; None: 99.5th percentile of |map|
+        'r_view': 2.5,                 # half side shown, in R_v
+    },
+    'fig2': {'cmb': 'PLANCK_PR4', 'cov': '', 'catalogs': ['WH', 'BOSS']},
+    # band_of: whose 1-sigma randoms band to draw ('ACT', 'PR4xACT', both or none)
+    'fig3': {'catalogs': ['WH', 'BOSS'], 'cov': 'covACTxPR4', 'band_of': ['ACT']},
+    'fig4': {
+        'catalog': 'WH', 'cov': 'covAllPlanck', 'method': 'stamp',   # only stamp runs exist
+        'ref': 'PLANCK_PR4',
+        'maps': ['PLANCK_PR4', 'PLANCK_PR3', 'PLANCK_inhom', 'PLANCK_SZ',
+                 'PLANCK_SZ_deproj', 'PLANCK_CIBcomb'],
+    },
+    'fig5': {
+        'panels': [  # each panel: same voids, same map, two profile estimators
+            {'catalog': 'WH', 'cmb': 'PLANCK_PR4', 'cov': ''},
+            {'catalog': 'BOSS', 'cmb': 'ACT', 'cov': ''},
+        ],
+    },
+    'fig6': {'catalogs': ['WH', 'BOSS'], 'show_full_sky': True, 'sharey': False},
+    'fig7': {'catalogs': ['WH', 'BOSS'], 'show_raw': True, 'lower': 'snr'},   # or 'residual'
+    'fig8': {'catalogs': ['WH', 'BOSS'], 'show_raw': True, 'show_fg': False,
+             'lower': 'snr', 'band_of': []},
+}
+
+DATA_MAPS_FILTER = '*'   # filter token in folder names (wiener/prefiltered/nofilter): matched by glob
+
+# Websky runs: key -> (catalog override, run token, coverage token)
+WEBSKY_RUNS = {
+    'raw_FULL':      ('ALL', 'WSraw_FULL', ''),
+    'raw_PR4':       (None, 'WSraw_PR4', ''),
+    'obsPR4_PR4':    (None, 'WSobsPR4s{seed}_PR4', ''),
+    'raw_ACT':       (None, 'WSraw_ACT', 'covACTxPR4'),
+    'noiseACT_ACT':  (None, 'WSnoiseACT_ACT', 'covACTxPR4'),
+    'obsPR4_ACTPR4': (None, 'WSobsPR4s{seed}_ACTPR4', 'covACTxPR4'),
+}
+WEBSKY_LABELS = {
+    'raw_FULL':      r'Websky, noiseless $\kappa$, full sky',
+    'raw_PR4':       r'Websky, noiseless $\kappa$',
+    'obsPR4_PR4':    r'Websky, $\kappa$ + PR4 noise + WF',
+    'raw_ACT':       r'Websky, noiseless $\kappa$',
+    'obsPR4_ACTPR4': r'Websky, $\kappa$ + PR4 noise + WF',
+    'noiseACT_ACT':  r'Websky, ACT-like foregrounds',
+}
+
+STATS_LINES = []
+
+
+# =====================================================================================
+# Loading and statistics (same definitions as Functions_module.net_signal / chi2_profile)
+# =====================================================================================
+def _cov_jk(J):
+    J = np.asarray(J, float)
+    n = len(J)
+    d = J - J.mean(0)
+    return (n - 1) / n * d.T @ d
+
+
+class Run:
+    """Net profile of one stacking run (background = <randoms>, as in bkg_mode='randoms')."""
+
+    def __init__(self, path, tag):
+        with open(path, 'rb') as f:
+            obj = pickle.load(f)
+        res = obj['results'][0]
+        if len(obj['results']) > 1:
+            warnings.warn(f'{os.path.basename(path)}: {len(obj["results"])} bins, using the first one')
+        self.path, self.tag, self.res, self.par = path, tag, res, obj.get('parameters', {})
+        mode = res.get('bkg_mode', 'randoms')
+        if mode != 'randoms':
+            raise NotImplementedError(f'{tag}: bkg_mode={mode!r}; only "randoms" is implemented here')
+        self.r = np.asarray(res['r_frac'], float)
+        P = np.asarray(res['profile'], float)
+        R = np.asarray(res['null_profiles_rand'], float)
+        self.n_rand = len(R)
+        self.rbar = np.nanmean(R, 0)
+        self.net = P - self.rbar
+        self.cov_single = np.cov(R, rowvar=False)
+        self.band = np.sqrt(np.diag(self.cov_single))                  # 1 sigma of one random stack
+        self.cov_rand = self.cov_single * (1 + 1 / self.n_rand)        # chi^2 covariance
+        self.cov_jk = _cov_jk(res['jk_profiles'])
+        self.err_jk = np.sqrt(np.diag(self.cov_jk) + np.diag(self.cov_single) / self.n_rand)
+        self.err_rand = np.sqrt(np.diag(self.cov_rand))
+        self.n_voids = int(res.get('n_voids', -1))
+        self.map = np.asarray(res['map'], float)
+        self.max_Rvoid = float(self.par.get('max_Rvoid', 2.5))
+        self.method = res.get('profile_method', 'healpix' if path.rstrip('/').count('_hpx') else 'stamp')
+
+    def err(self, kind=None):
+        kind = kind or CONFIG['error_kind']
+        return self.err_jk if kind == 'jk' else self.err_rand
+
+    def snr(self, kind=None):
+        with np.errstate(divide='ignore', invalid='ignore'):
+            return self.net / self.err(kind)
+
+
+def chi2_test(a, b=None, hartlap=True):
+    """chi^2 of net_a (- net_b) with the random covariances (C_a + C_b), Hartlap-corrected."""
+    d = a.net if b is None else a.net - b.net
+    C = a.cov_rand if b is None else a.cov_rand + b.cov_rand
+    N = a.n_rand if b is None else min(a.n_rand, b.n_rand)
+    good = np.isfinite(d) & np.isfinite(np.diag(C))
+    p = int(good.sum())
+    h = (N - p - 2) / (N - 1) if hartlap else 1.0
+    c2 = float(h * d[good] @ np.linalg.pinv(C[np.ix_(good, good)]) @ d[good])
+    pte = float(chi2_dist.sf(c2, p))
+    sig = float(norm.isf(pte / 2)) if pte > 0 else np.inf
+    return {'chi2': c2, 'p': p, 'pte': pte, 'sigma': sig, 'h': h}
+
+
+def log_stats(fig, label, a, b=None):
+    t = chi2_test(a, b)
+    what = 'vs 0' if b is None else f'vs {b.tag}'
+    line = (f"[Fig {fig}] {label:<48s} {what:<28s} N={a.n_voids:5d}  "
+            f"chi2={t['chi2']:6.1f}/{t['p']}  PTE={t['pte']:.2e}  ({t['sigma']:.1f} sigma)")
+    STATS_LINES.append(line)
+    print('   ' + line)
+
+
+def _glob_one(pattern, what):
+    hits = sorted(glob.glob(pattern))
+    if not hits:
+        raise FileNotFoundError(f'{what}: no run matches\n   {pattern}')
+    if len(hits) > 1:
+        raise RuntimeError(f'{what}: {len(hits)} runs match, make the pattern more specific:\n   '
+                           + '\n   '.join(hits))
+    return hits[0]
+
+
+_CACHE = {}
+
+
+def data_run(cat, cmb, cov='', method=None, selection=None):
+    method = method or CONFIG['method']
+    sel = selection or CONFIG['selection']
+    cov_tok = f'{cov}_' if cov else ''
+    suf = '_hpx' if method == 'hpx' else ''
+    folder = (f"{cat}_{cmb}_redshift1bins_errors_{sel}_{DATA_MAPS_FILTER}_randfootprint_"
+              f"{cov_tok}bkgrandoms{suf}")
+    path = _glob_one(os.path.join(CONFIG['data_dir'], folder, 'Data_FullRun_*.pkl'),
+                     f'data {cat}/{cmb}/{cov or "own mask"}/{method}')
+    if path not in _CACHE:
+        _CACHE[path] = Run(path, f'{cat}x{cmb}{"/" + cov if cov else ""}/{method}')
+    return _CACHE[path]
+
+
+def websky_run(cat, key, selection=None):
+    sel = selection or CONFIG['selection']
+    cat_over, tok, cov = WEBSKY_RUNS[key]
+    cat = cat_over or cat
+    tok = tok.format(seed=CONFIG['websky_noise_seed'])
+    cov_tok = f'{cov}_' if cov else ''
+    folder = (f"WS-{cat}_{tok}_redshift1bins_errors_{sel}_*_randfootprint_{cov_tok}bkgrandoms_hpx")
+    path = _glob_one(os.path.join(CONFIG['websky_dir'], folder, 'Data_FullRun_*.pkl'),
+                     f'Websky {cat}/{key}')
+    if path not in _CACHE:
+        _CACHE[path] = Run(path, f'Websky {cat}/{key}')
+    return _CACHE[path]
+
+
+def same_bins(*runs):
+    r0 = runs[0].r
+    for r in runs[1:]:
+        if not np.allclose(r.r, r0):
+            raise ValueError(f'radial bins differ: {runs[0].tag} vs {r.tag}')
+
+
+# =====================================================================================
+# Style and drawing helpers
+# =====================================================================================
+def set_style():
+    fs = CONFIG['font_size']
+    rc = {
+        'font.size': fs, 'axes.labelsize': fs + 1, 'legend.fontsize': fs - 1,
+        'xtick.labelsize': fs, 'ytick.labelsize': fs,
+        'xtick.direction': 'in', 'ytick.direction': 'in', 'xtick.top': True, 'ytick.right': True,
+        'xtick.minor.visible': True, 'ytick.minor.visible': True,
+        'xtick.major.size': 3.5, 'ytick.major.size': 3.5, 'xtick.minor.size': 2, 'ytick.minor.size': 2,
+        'axes.linewidth': 0.7, 'lines.linewidth': 1.1, 'lines.markersize': 3.5,
+        'errorbar.capsize': 1.8, 'legend.frameon': False, 'legend.handlelength': 1.8,
+        'legend.borderaxespad': 0.4, 'savefig.bbox': 'tight', 'savefig.pad_inches': 0.02,
+        'pdf.fonttype': 42, 'ps.fonttype': 42, 'axes.unicode_minus': True,
+    }
+    if CONFIG['use_tex']:
+        rc.update({'text.usetex': True, 'font.family': 'serif', 'font.serif': ['Computer Modern Roman']})
+    else:
+        rc.update({'font.family': 'serif', 'font.serif': ['STIXGeneral', 'DejaVu Serif'],
+                   'mathtext.fontset': 'stix'})
+    plt.rcParams.update(rc)
+
+
+def lab(key):
+    return CONFIG['labels'].get(key, key)
+
+
+def nlab(text, run):
+    return f'{text} ($N={run.n_voids}$)' if CONFIG['show_N'] else text
+
+
+K_LABEL = r'$\kappa\;[10^{-3}]$'
+X_LABEL = r'$r/R_{\rm v}$'
+
+
+def frame_profile(ax, xmax=2.5):
+    ax.axhline(0, color='k', lw=0.6, ls=':', zorder=1)
+    ax.axvline(1.0, color='0.5', lw=0.8, ls='--', zorder=1)
+    ax.set_xlim(0, xmax)
+
+
+def frame_lower(ax, kind='snr', xmax=2.5):
+    ax.axhline(0, color='k', lw=0.6, zorder=1)
+    for y in (-2, 2):
+        ax.axhline(y, color='0.6', lw=0.6, ls=':', zorder=1)
+    ax.axvline(1.0, color='0.5', lw=0.8, ls='--', zorder=1)
+    ax.set_ylim(*CONFIG['snr_ylim'])
+    ax.set_xlim(0, xmax)
+    ax.set_ylabel('S/N' if kind == 'snr' else r'$\Delta\kappa/\sigma$')
+    ax.yaxis.set_major_locator(plt.MultipleLocator(2))
+    ax.yaxis.set_minor_locator(plt.MultipleLocator(1))
+
+
+def fit_lower_ylim(ax):
+    """Symmetric y-range of a S/N or residual panel that contains every plotted point."""
+    m = 0.0
+    for ln in ax.lines:
+        y = np.asarray(ln.get_ydata(), float)
+        if y.size > 2:
+            m = max(m, np.nanmax(np.abs(y[np.isfinite(y)])) if np.isfinite(y).any() else 0)
+    lim = max(CONFIG['snr_ylim'][1], np.ceil(m + 0.6))
+    ax.set_ylim(-lim, lim)
+    step = 2 if lim <= 6 else 4
+    ax.yaxis.set_major_locator(plt.MultipleLocator(step))
+    ax.yaxis.set_minor_locator(plt.MultipleLocator(step / 2))
+
+
+def headroom(ax, top=0.0, bottom=0.0):
+    lo, hi = ax.get_ylim()
+    ax.set_ylim(lo - bottom * (hi - lo), hi + top * (hi - lo))
+
+
+def draw_band(ax, run, color=None, alpha=1.0, label=r'$1\sigma$ randoms'):
+    s = CONFIG['kappa_scale']
+    ax.fill_between(run.r, -run.band * s, run.band * s, color=color or CONFIG['colors']['band'],
+                    alpha=alpha, lw=0, zorder=0, label=label)
+
+
+def draw_points(ax, run, color, marker='o', label=None, dx=0.0, mfc=None, zorder=5):
+    s = CONFIG['kappa_scale']
+    ax.errorbar(run.r + dx, run.net * s, yerr=run.err() * s, fmt=marker, color=color, ms=3.5,
+                mfc=mfc or color, mew=0.8, elinewidth=0.9, capsize=1.8, zorder=zorder, label=label)
+
+
+def draw_curve(ax, run, color, ls='-', label=None, shade=True, alpha=0.25, zorder=3):
+    s = CONFIG['kappa_scale']
+    if shade:
+        e = run.err()
+        ax.fill_between(run.r, (run.net - e) * s, (run.net + e) * s, color=color, alpha=alpha,
+                        lw=0, zorder=zorder - 1)
+    ax.plot(run.r, run.net * s, ls=ls, color=color, lw=1.2, zorder=zorder, label=label)
+
+
+def draw_snr(ax, run, color, marker='o', dx=0.0, mfc=None, line=False, ls='-'):
+    if line:
+        ax.plot(run.r, run.snr(), ls=ls, color=color, lw=1.1, zorder=3)
+    else:
+        ax.plot(run.r + dx, run.snr(), marker=marker, ls='-', lw=0.7, color=color, ms=3.2,
+                mfc=mfc or color, mew=0.8, zorder=4)
+
+
+def draw_residual(ax, a, b, color, marker='o', dx=0.0):
+    """(net_a - net_b)/sqrt(err_a^2 + err_b^2) per bin (bins are correlated: see chi^2 in stats)."""
+    with np.errstate(divide='ignore', invalid='ignore'):
+        y = (a.net - b.net) / np.hypot(a.err(), b.err())
+    ax.plot(a.r + dx, y, marker=marker, ls='-', lw=0.7, color=color, ms=3.2, zorder=4)
+
+
+def corner_text(ax, text, loc='upper left', **kw):
+    x, ha = (0.04, 'left') if 'left' in loc else (0.96, 'right')
+    y, va = (0.94, 'top') if 'upper' in loc else (0.06, 'bottom')
+    ax.text(x, y, text, transform=ax.transAxes, ha=ha, va=va, fontsize=CONFIG['font_size'], **kw)
+
+
+def save(fig, name):
+    os.makedirs(CONFIG['out_dir'], exist_ok=True)
+    for ext in CONFIG['formats']:
+        p = os.path.join(CONFIG['out_dir'], f'{name}.{ext}')
+        fig.savefig(p, dpi=CONFIG['dpi_png'] if ext == 'png' else None)
+        print(f'   -> {p}')
+    plt.close(fig)
+
+
+def profile_with_lower(fig, gs_cell, ratio=(3, 1.15)):
+    sub = gs_cell.subgridspec(2, 1, height_ratios=ratio, hspace=0.0)
+    ax = fig.add_subplot(sub[0])
+    axl = fig.add_subplot(sub[1], sharex=ax)
+    ax.tick_params(labelbottom=False)
+    return ax, axl
+
+
+# =====================================================================================
+# Figures
+# =====================================================================================
+def stamp_image(run, cfg):
+    m = run.map.copy()
+    n = m.shape[0]
+    side = 2 * run.max_Rvoid
+    c = 0.5 * (n - 1)
+    idx = (np.arange(n) - c) * side / n
+    yy, xx = np.meshgrid(idx, idx, indexing='ij')
+    rr = np.hypot(xx, yy)
+    if cfg['subtract_randoms']:
+        m -= np.interp(rr, run.r, run.rbar, left=run.rbar[0], right=run.rbar[-1])
+    if cfg['smooth_rv'] > 0:
+        m = gaussian_filter(m, cfg['smooth_rv'] * n / side, mode='nearest')
+    return m * CONFIG['kappa_scale'], side / 2
+
+
+def fig1():
+    cfg = CONFIG['fig1']
+    cats = ['WH', 'BOSS'] if cfg['catalogs'] == 'both' else [cfg['catalogs']]
+    runs = [data_run(c, cfg['cmb'], cfg['cov']) for c in cats]
+    imgs = [stamp_image(r, cfg) for r in runs]
+    rv = cfg['r_view']
+
+    def lim(ims):
+        if cfg['vlim'] is not None:
+            return cfg['vlim']
+        return max(np.nanpercentile(np.abs(im[0]), 99.5) for im in ims)
+
+    ncol = len(cats)
+    shared = cfg['shared_scale'] or ncol == 1
+    w = CONFIG['col_width'] if ncol == 1 else CONFIG['page_width'] * 0.82
+    fig = plt.figure(figsize=(w, w / ncol * 0.93 if ncol > 1 else w * 0.86))
+    if shared:
+        gs = fig.add_gridspec(1, ncol + 1, width_ratios=[1] * ncol + [0.05], wspace=0.06)
+    else:
+        gs = fig.add_gridspec(1, 2 * ncol, width_ratios=[1, 0.05] * ncol, wspace=0.12)
+    vglob = lim(imgs)
+    axes = []
+    for j, (cat, run, (im, half)) in enumerate(zip(cats, runs, imgs)):
+        ax = fig.add_subplot(gs[0, j if shared else 2 * j])
+        v = vglob if shared else lim([(im, half)])
+        h = ax.imshow(im, origin='lower', cmap=cfg['cmap'], vmin=-v, vmax=v,
+                      extent=[-half, half, -half, half], interpolation='bilinear')
+        for rad, ls in ((1.0, '--'), (2.0, ':')):
+            ax.add_patch(Circle((0, 0), rad, fill=False, ls=ls, lw=1.0, color='k'))
+        ax.set_xlim(-rv, rv); ax.set_ylim(-rv, rv)
+        ax.set_aspect('equal')
+        ax.set_xlabel(r'$x/R_{\rm v}$')
+        if j == 0:
+            ax.set_ylabel(r'$y/R_{\rm v}$')
+        else:
+            ax.tick_params(labelleft=False)
+        ax.tick_params(color='k')
+        corner_text(ax, nlab(f"{lab(cat)} $\\times$ {lab(cfg['cmb'])}", run),
+                    bbox=dict(fc='white', ec='none', alpha=0.75, pad=1.5))
+        axes.append(ax)
+        if not shared:
+            cb = fig.colorbar(h, cax=fig.add_subplot(gs[0, 2 * j + 1]))
+            cb.set_label(K_LABEL)
+    if shared:
+        cb = fig.colorbar(h, cax=fig.add_subplot(gs[0, -1]))
+        cb.set_label(K_LABEL)
+    save(fig, 'fig01_stacked_stamps')
+
+
+def fig2():
+    cfg = CONFIG['fig2']
+    cats = cfg['catalogs']
+    C = CONFIG['colors']
+    w = CONFIG['col_width']
+    fig = plt.figure(figsize=(w, 2.35 * len(cats) + 0.3))
+    ratios = []
+    for i in range(len(cats)):
+        ratios += [1] + ([0.12] if i < len(cats) - 1 else [])
+    gs = fig.add_gridspec(len(ratios), 1, height_ratios=ratios, hspace=0.0)
+    rows = [k for k, rr in enumerate(ratios) if rr == 1]
+    last = None
+    for i, (cat, gi) in enumerate(zip(cats, rows)):
+        run = data_run(cat, cfg['cmb'], cfg['cov'])
+        log_stats(2, f"{cat} x {cfg['cmb']}", run)
+        ax, axl = profile_with_lower(fig, gs[gi])
+        frame_profile(ax, run.max_Rvoid)
+        draw_band(ax, run)
+        draw_points(ax, run, C['ref'], 'o', nlab(f"{lab(cat)} $\\times$ {lab(cfg['cmb'])}", run))
+        ax.set_ylabel(K_LABEL)
+        ax.legend(loc='lower right')
+        frame_lower(axl, 'snr', run.max_Rvoid)
+        draw_snr(axl, run, C['ref'])
+        fit_lower_ylim(axl)
+        if i < len(cats) - 1:
+            axl.tick_params(labelbottom=False)
+        last = axl
+    last.set_xlabel(X_LABEL)
+    fig.align_ylabels()
+    save(fig, 'fig02_profiles_PR4')
+
+
+def _two_dataset_panel(fig, gs_cell, a, b, la, lb, ca, cb, band_of, xlabel=True, legend=True,
+                       lower='snr'):
+    dx = CONFIG['x_offset']
+    ax, axl = profile_with_lower(fig, gs_cell)
+    frame_profile(ax, a.max_Rvoid)
+    two = len(band_of) > 1
+    if 'ACT' in band_of:
+        draw_band(ax, a, color=ca if two else None, alpha=0.18 if two else 1.0,
+                  label=r'$1\sigma$ randoms (ACT)')
+    if 'PR4xACT' in band_of:
+        draw_band(ax, b, color=cb if two else None, alpha=0.18 if two else 1.0,
+                  label=r'$1\sigma$ randoms (PR4)')
+    draw_points(ax, a, ca, 'o', la, dx=-dx / 2)
+    draw_points(ax, b, cb, 's', lb, dx=+dx / 2, mfc='white')
+    ax.set_ylabel(K_LABEL)
+    if legend:
+        ax.legend(loc='lower right')
+    frame_lower(axl, lower, a.max_Rvoid)
+    draw_snr(axl, a, ca, 'o', dx=-dx / 2)
+    draw_snr(axl, b, cb, 's', dx=+dx / 2, mfc='white')
+    fit_lower_ylim(axl)
+    if xlabel:
+        axl.set_xlabel(X_LABEL)
+    else:
+        axl.tick_params(labelbottom=False)
+    return ax, axl
+
+
+def fig3():
+    cfg = CONFIG['fig3']
+    C = CONFIG['colors']
+    cats = cfg['catalogs']
+    w = CONFIG['col_width']
+    fig = plt.figure(figsize=(w, 2.35 * len(cats) + 0.3))
+    ratios = []
+    for i in range(len(cats)):
+        ratios += [1] + ([0.12] if i < len(cats) - 1 else [])
+    gs = fig.add_gridspec(len(ratios), 1, height_ratios=ratios, hspace=0.0)
+    rows = [k for k, rr in enumerate(ratios) if rr == 1]
+    for i, (cat, gi) in enumerate(zip(cats, rows)):
+        a = data_run(cat, 'ACT', cfg['cov'])
+        b = data_run(cat, 'PLANCK_PR4', cfg['cov'])
+        same_bins(a, b)
+        if a.n_voids != b.n_voids:
+            warnings.warn(f'Fig 3 {cat}: ACT and PR4 use different voids ({a.n_voids} vs {b.n_voids})')
+        log_stats(3, f'{cat} x ACT ({cfg["cov"]})', a)
+        log_stats(3, f'{cat} x PR4 ({cfg["cov"]})', b)
+        log_stats(3, f'{cat} ACT - PR4 (NB: same voids, correlated)', a, b)
+        ax, axl = _two_dataset_panel(
+            fig, gs[gi], a, b, lab('ACT'), lab('PLANCK_PR4'), C['ACT'], C['PR4xACT'], cfg['band_of'],
+            xlabel=(i == len(cats) - 1), legend=False)
+        corner_text(ax, nlab(f'{lab(cat)} voids', a), 'upper right')
+        headroom(ax, top=0.12)
+        if i == 0:
+            ax.legend(loc='lower right')
+    fig.align_ylabels()
+    save(fig, 'fig03_profiles_ACT_PR4')
+
+
+def fig4():
+    cfg = CONFIG['fig4']
+    cat = cfg['catalog']
+    runs = {m: data_run(cat, m, cfg['cov'], method=cfg['method']) for m in cfg['maps']}
+    same_bins(*runs.values())
+    ns = {r.n_voids for r in runs.values()}
+    if len(ns) > 1:
+        warnings.warn(f'Fig 4: products use different voids {ns}')
+    ref = runs[cfg['ref']]
+    others = [m for m in cfg['maps'] if m != cfg['ref']]
+    palette = ['#0072B2', '#009E73', '#D55E00', '#CC79A7', '#E69F00', '#56B4E9']
+    markers = ['s', 'D', '^', 'v', 'P', 'X']
+    s = CONFIG['kappa_scale']
+    w = CONFIG['col_width']
+    fig, ax = plt.subplots(figsize=(w, w * 0.78))
+    frame_profile(ax, ref.max_Rvoid)
+    draw_band(ax, ref, label=r'$1\sigma$ randoms (PR4)')
+    nmax = len(others)
+    for k, m in enumerate(others):
+        dx = CONFIG['x_offset'] * 0.6 * (k - (nmax - 1) / 2)
+        run = runs[m]
+        ax.plot(run.r + dx, run.net * s, marker=markers[k], ls='-', lw=0.8, ms=3.0, color=palette[k],
+                mfc='white', mew=0.8, zorder=3, label=lab(m))
+        log_stats(4, f'{cat} x {m} ({cfg["cov"]})', run)
+    draw_points(ax, ref, 'k', 'o', lab(cfg['ref']), zorder=6)
+    log_stats(4, f'{cat} x {cfg["ref"]} ({cfg["cov"]})', ref)
+    ax.set_xlabel(X_LABEL); ax.set_ylabel(K_LABEL)
+    h, l = ax.get_legend_handles_labels()
+    first = lab(cfg['ref'])
+    order = [l.index(first)] + [i for i, x in enumerate(l) if x != first]
+    ax.legend([h[i] for i in order], [l[i] for i in order], loc='lower center',
+              bbox_to_anchor=(0.5, 1.01), ncol=3, columnspacing=0.9, handlelength=1.5,
+              fontsize=CONFIG['font_size'] - 1.5)
+    corner_text(ax, nlab(f'{lab(cat)} voids', ref).replace(' (', '\n('), 'lower right')
+    save(fig, 'fig04_planck_products')
+
+
+def fig5():
+    cfg = CONFIG['fig5']
+    panels = cfg['panels']
+    dx = CONFIG['x_offset']
+    w = CONFIG['page_width'] if len(panels) > 1 else CONFIG['col_width']
+    fig = plt.figure(figsize=(w, 2.9))
+    gs = fig.add_gridspec(1, len(panels), wspace=0.30)
+    for j, p in enumerate(panels):
+        st = data_run(p['catalog'], p['cmb'], p['cov'], method='stamp')
+        hp = data_run(p['catalog'], p['cmb'], p['cov'], method='hpx')
+        same_bins(st, hp)
+        log_stats(5, f"{p['catalog']} x {p['cmb']} stamp", st)
+        log_stats(5, f"{p['catalog']} x {p['cmb']} healpix", hp)
+        ax, axl = profile_with_lower(fig, gs[0, j])
+        frame_profile(ax, hp.max_Rvoid)
+        draw_band(ax, hp)
+        draw_points(ax, st, '#0072B2', 's', 'Gnomonic stamps', dx=-dx / 2, mfc='white')
+        draw_points(ax, hp, 'k', 'o', 'HEALPix pixels', dx=+dx / 2)
+        ax.set_ylabel(K_LABEL)
+        ax.legend(loc='lower right')
+        corner_text(ax, nlab(f"{lab(p['catalog'])} $\\times$ {lab(p['cmb'])}", hp), 'upper right')
+        headroom(ax, top=0.15)
+        frame_lower(axl, 'residual', hp.max_Rvoid)
+        with np.errstate(divide='ignore', invalid='ignore'):
+            axl.plot(hp.r, (st.net - hp.net) / hp.err(), 'o-', color='#0072B2', ms=3, lw=0.7, mfc='white')
+        fit_lower_ylim(axl)
+        axl.set_ylabel(r'$\Delta\kappa/\sigma_{\rm HEALPix}$')
+        axl.set_xlabel(X_LABEL)
+    fig.align_ylabels()
+    save(fig, 'fig05_stamp_vs_healpix')
+
+
+def fig6():
+    cfg = CONFIG['fig6']
+    C = CONFIG['colors']
+    cats = cfg['catalogs']
+    rows = [
+        ('PR4', [('raw_FULL', C['ws_full'], ':'), ('raw_PR4', C['ws_raw'], '--'),
+                 ('obsPR4_PR4', C['ws_obs'], '-')]),
+        ('ACT', [('raw_ACT', C['ws_raw'], '--'), ('obsPR4_ACTPR4', C['ws_obs'], '-'),
+                 ('noiseACT_ACT', C['ws_fg'], '-.')]),
+    ]
+    w = CONFIG['page_width']
+    fig, axes = plt.subplots(2, len(cats), figsize=(w, 4.8), sharex=True, sharey=cfg['sharey'],
+                             squeeze=False, gridspec_kw={'hspace': 0.06,
+                                                         'wspace': 0.06 if cfg['sharey'] else 0.22})
+    for i, (foot, curves) in enumerate(rows):
+        for j, cat in enumerate(cats):
+            ax = axes[i, j]
+            frame_profile(ax)
+            for key, col, ls in curves:
+                if key == 'raw_FULL' and not cfg['show_full_sky']:
+                    continue
+                run = websky_run(cat, key)
+                draw_curve(ax, run, col, ls, nlab(WEBSKY_LABELS[key].replace('Websky, ', ''), run),
+                           alpha=0.18 if key != 'noiseACT_ACT' else 0.3)
+                if j == 0 or key != 'raw_FULL':
+                    log_stats(6, f'Websky {cat if key != "raw_FULL" else "ALL"} {key}', run)
+            foot_txt = 'Planck PR4 mask' if foot == 'PR4' else r'ACT $\cap$ PR4 footprint'
+            corner_text(ax, f'{lab(cat)} footprint\n{foot_txt}', 'upper left')
+            ax.legend(loc='lower right', fontsize=CONFIG['font_size'] - 1.5)
+            if j == 0 or not cfg['sharey']:
+                ax.set_ylabel(K_LABEL)
+            if i == len(rows) - 1:
+                ax.set_xlabel(X_LABEL)
+    for ax in (axes[:, 0] if cfg['sharey'] else axes.ravel()):
+        headroom(ax, top=0.30, bottom=0.45)          # room for the corner text and the legend
+    save(fig, 'fig06_websky_overview')
+
+
+def _data_vs_websky(fignum, cfg, curves_data, ws_obs_key, ws_raw_key, extra=None, name=''):
+    """One column per catalogue: data points, Websky curves; S/N or residual below.
+    A single legend on top of the figure; the catalogue and N in each panel."""
+    C = CONFIG['colors']
+    cats = cfg['catalogs']
+    dx = CONFIG['x_offset']
+    w = CONFIG['page_width']
+    sharey = cfg.get('sharey', False)
+    fig = plt.figure(figsize=(w, 3.4))
+    gs = fig.add_gridspec(1, len(cats), wspace=0.06 if sharey else 0.24, top=0.90)
+    axes_top = []
+    handles = None
+    for j, cat in enumerate(cats):
+        ax, axl = profile_with_lower(fig, gs[0, j])
+        if sharey and axes_top:
+            ax.sharey(axes_top[0]); ax.tick_params(labelleft=False); axl.tick_params(labelleft=False)
+        axes_top.append(ax)
+        frame_profile(ax); frame_lower(axl, cfg['lower'])
+        ws = websky_run(cat, ws_obs_key)
+        runs = [(spec, data_run(cat, spec['cmb'], spec['cov'])) for spec in curves_data]
+        same_bins(ws, *[r for _, r in runs])
+        if len({r.n_voids for _, r in runs}) > 1:
+            warnings.warn(f'Fig {fignum} {cat}: data sets with different voids')
+        for spec, r in runs:
+            if spec.get('band'):
+                draw_band(ax, r, label=r'$1\sigma$ randoms' + (f" ({spec['short']})" if len(runs) > 1 else ''))
+        if cfg['show_raw']:
+            wr = websky_run(cat, ws_raw_key)
+            draw_curve(ax, wr, C['ws_raw'], '--', WEBSKY_LABELS[ws_raw_key], shade=False)
+            log_stats(fignum, f'Websky {cat} {ws_raw_key}', wr)
+        for key, col, ls in (extra or []):
+            we = websky_run(cat, key)
+            draw_curve(ax, we, col, ls, WEBSKY_LABELS[key], alpha=0.3)
+            log_stats(fignum, f'Websky {cat} {key}', we)
+        draw_curve(ax, ws, C['ws_obs'], '-', WEBSKY_LABELS[ws_obs_key])
+        log_stats(fignum, f'Websky {cat} {ws_obs_key}', ws)
+        nd = len(runs)
+        for k, (spec, r) in enumerate(runs):
+            off = dx * (k - (nd - 1) / 2)
+            draw_points(ax, r, spec['color'], spec['marker'], lab(spec['cmb']), dx=off, mfc=spec.get('mfc'))
+            log_stats(fignum, f"{cat} x {spec['cmb']} {spec['cov']}", r)
+            log_stats(fignum, f"{cat} x {spec['cmb']} {spec['cov']}", r, ws)
+            if cfg['lower'] == 'snr':
+                draw_snr(axl, r, spec['color'], spec['marker'], dx=off, mfc=spec.get('mfc'))
+            else:
+                draw_residual(axl, r, ws, spec['color'], spec['marker'], dx=off)
+        if cfg['lower'] == 'snr':
+            draw_snr(axl, ws, C['ws_obs'], line=True)
+        else:
+            axl.set_ylabel(r'$(\kappa-\kappa_{\rm Websky})/\sigma$')
+        fit_lower_ylim(axl)
+        axl.set_xlabel(X_LABEL)
+        if j == 0 or not sharey:
+            ax.set_ylabel(K_LABEL)
+        else:
+            axl.set_ylabel('')
+        corner_text(ax, nlab(f'{lab(cat)} voids', runs[0][1]), 'lower right')
+        headroom(ax, bottom=0.12)
+        if handles is None:
+            handles = ax.get_legend_handles_labels()
+    # legend order: data first, then Websky, then bands
+    h, l = handles
+    data_l = [lab(sp['cmb']) for sp in curves_data]
+    order = ([l.index(x) for x in data_l] + [k for k, x in enumerate(l) if x.startswith('Websky')]
+             + [k for k, x in enumerate(l) if 'randoms' in x])
+    fig.legend([h[k] for k in order], [l[k] for k in order], loc='lower center',
+               bbox_to_anchor=(0.5, 0.905), ncol=min(len(order), 5), columnspacing=1.2)
+    fig.align_ylabels()
+    save(fig, name)
+
+
+def fig7():
+    cfg = CONFIG['fig7']
+    curves = [{'cmb': 'PLANCK_PR4', 'cov': '', 'color': 'k', 'marker': 'o', 'band': True, 'short': 'PR4'}]
+    _data_vs_websky(7, cfg, curves, 'obsPR4_PR4', 'raw_PR4', name='fig07_data_vs_websky_PR4')
+
+
+def fig8():
+    cfg = CONFIG['fig8']
+    C = CONFIG['colors']
+    curves = [
+        {'cmb': 'ACT', 'cov': 'covACTxPR4', 'color': C['ACT'], 'marker': 'o',
+         'band': 'ACT' in cfg['band_of'], 'short': 'ACT'},
+        {'cmb': 'PLANCK_PR4', 'cov': 'covACTxPR4', 'color': C['PR4xACT'], 'marker': 's', 'mfc': 'white',
+         'band': 'PR4xACT' in cfg['band_of'], 'short': 'PR4'},
+    ]
+    extra = [('noiseACT_ACT', C['ws_fg'], '-.')] if cfg['show_fg'] else None
+    _data_vs_websky(8, cfg, curves, 'obsPR4_ACTPR4', 'raw_ACT', extra=extra,
+                    name='fig08_data_vs_websky_ACT')
+
+
+FIGS = {1: fig1, 2: fig2, 3: fig3, 4: fig4, 5: fig5, 6: fig6, 7: fig7, 8: fig8}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[1])
+    ap.add_argument('--figs', type=int, nargs='*')
+    ap.add_argument('--data_dir'); ap.add_argument('--websky_dir'); ap.add_argument('--out_dir')
+    args = ap.parse_args()
+    for k in ('data_dir', 'websky_dir', 'out_dir'):
+        if getattr(args, k):
+            CONFIG[k] = getattr(args, k)
+    set_style()
+    for n in (args.figs or CONFIG['figures']):
+        print(f'[Fig {n}]')
+        FIGS[n]()
+    os.makedirs(CONFIG['out_dir'], exist_ok=True)
+    head = (f"# error_kind={CONFIG['error_kind']} | chi2 with random covariances (C_a+C_b), "
+            f"Hartlap-corrected; sigma = two-sided Gaussian equivalent of the PTE\n"
+            f"# 'vs Websky': data and Websky are independent; ACT vs PR4 on the same voids are NOT\n")
+    with open(os.path.join(CONFIG['out_dir'], 'figure_stats.txt'), 'w') as f:
+        f.write(head + '\n'.join(STATS_LINES) + '\n')
+    print(f"[stats] {os.path.join(CONFIG['out_dir'], 'figure_stats.txt')}")
+
+
+if __name__ == '__main__':
+    main()
