@@ -118,6 +118,7 @@ config.update({
     # ---------------- Planck: ruido y filtro (relativo a data_folder) ----------------
     'pr4_noise_file': 'CMB/PLANCK/Lensing/nlkk_PR4_MV.dat',       # (L, N_L, C_L+N_L): ruido + Wiener
     'noise_seed':     100,
+    'wf_noiseless':   True,    # + corridas wfPR4_*: kappa puro con el Wiener PR4, SIN ruido (template)
     'nside':          2048,
     'lmax':           2048,
     'map2alm_iter':   1,
@@ -144,6 +145,7 @@ config.update({
         'WH':   {'PR4': 'auto', 'ACT': 'auto', 'ACT-PR4': 'auto'},
         'BOSS': {'PR4': 'auto', 'ACT': 'auto', 'ACT-PR4': 'auto'},
     },
+    'only_runs': None,     # p. ej. ['wfPR4_PR4', 'wfPR4_ACTPR4']: corre sólo esas; el resto se lee de disco
     'compare_only': False,                     # True: no corre nada, lee lo guardado y compara
 })
 
@@ -180,10 +182,13 @@ RUN_NAMES = {
     'obsPR4_PR4':    'κ como PR4 (ruido + Wiener)',
     'obsPR4_ACTPR4': 'κ como PR4 en cobertura ACT',
     'noiseACT_ACT':  'fg ACT sin lensing (filtro ACT)',
+    'wfPR4_PR4':     'κ + Wiener PR4, sin ruido',
+    'wfPR4_ACTPR4':  'κ + Wiener PR4, sin ruido, cobertura ACT',
 }
 RUN_COLORS = {
     'raw_FULL': 'xkcd:black', 'raw_PR4': 'xkcd:steel blue', 'raw_ACT': 'xkcd:teal',
     'obsPR4_PR4': 'xkcd:crimson', 'obsPR4_ACTPR4': 'xkcd:orange', 'noiseACT_ACT': 'xkcd:purple',
+    'wfPR4_PR4': 'xkcd:dark red', 'wfPR4_ACTPR4': 'xkcd:brown',
 }
 CAT_COLORS = {'WH': 'xkcd:blue', 'BOSS': 'xkcd:orange'}
 
@@ -239,12 +244,17 @@ def build_runs(cfg):
     if 'PR4' in S:
         runs += [dict(key='raw_PR4', survey='PR4', field='raw', mask='PR4', cov=None, footprint=True),
                  dict(key='obsPR4_PR4', survey='PR4', field='obsPR4', mask='PR4', cov=None, footprint=True)]
+        if cfg.get('wf_noiseless', False):
+            runs.append(dict(key='wfPR4_PR4', survey='PR4', field='wfPR4', mask='PR4', cov=None, footprint=True))
     if 'ACT' in S:
         runs += [dict(key='raw_ACT', survey='ACT', field='raw', mask='ACT', cov='ACT', footprint=True),
                  dict(key='noiseACT_ACT', survey='ACT', field='noiseACT', mask='ACT', cov='ACT', footprint=True)]
     if 'ACT-PR4' in S:
         runs.append(dict(key='obsPR4_ACTPR4', survey='ACT-PR4', field='obsPR4', mask='PR4', cov='ACT',
                          footprint=True))
+        if cfg.get('wf_noiseless', False):
+            runs.append(dict(key='wfPR4_ACTPR4', survey='ACT-PR4', field='wfPR4', mask='PR4', cov='ACT',
+                             footprint=True))
     for r in runs:
         r['full_sky'] = r['mask'] != 'ACT'          # cielo parcial ACT: sin rotaciones (como en datos)
         r['act_cov'] = r['survey'] in ('ACT', 'ACT-PR4')  # cobertura común ACT x PR4 (mismos voids)
@@ -1024,6 +1034,10 @@ def run_one(cfg, run, cat, cat_spec, maps):
         spec = {'kind': 'alm', 'klm': maps[('obsPR4', fr)], 'nside': cfg['nside'], 'prefiltered': False,
                 'nlkk': maps['pr4_nlkk']}
         filt = 'wiener'
+    elif run['field'] == 'wfPR4':   # mismo alm que raw, mismo W_L que datos y obsPR4 (S1 lo aplica)
+        spec = {'kind': 'alm', 'klm': maps[('raw', fr)], 'nside': cfg['nside'], 'prefiltered': False,
+                'nlkk': maps['pr4_nlkk']}
+        filt = 'wiener'
     else:   # noiseACT: mapa de Niall, ya filtrado con el WF de ACT
         spec = {'kind': 'map', 'klm': maps['noiseACT'], 'nside': maps['noiseACT_nside'], 'prefiltered': True,
                 'nlkk': None}
@@ -1080,6 +1094,10 @@ def main(cfg=config):
         obs_G = None
         if any(r['field'] == 'obsPR4' for r in runs):
             obs_G, maps['pr4_nlkk'] = kappa_obsPR4_alm(cfg, raw_G, maps_dir)
+        if any(r['field'] == 'wfPR4' for r in runs) and 'pr4_nlkk' not in maps:
+            maps['pr4_nlkk'] = os.path.join(cfg['data_folder'], cfg['pr4_noise_file'])
+            if _read_cols(maps['pr4_nlkk'])[1].shape[1] < 3:
+                raise ValueError(f"{maps['pr4_nlkk']}: se esperan 3 columnas (L, N_L, C_L+N_L)")
         for r in runs:
             for m in {r['mask']} | ({'ACT', 'PR4'} if r['act_cov'] else set()):
                 if ('mask', m, r['frame']) not in maps:
@@ -1101,7 +1119,7 @@ def main(cfg=config):
         for r in runs:
             fr = r['frame']
             rot = fr == 'C' and rotate_C
-            if r['field'] == 'raw' and ('raw', fr) not in maps:
+            if r['field'] in ('raw', 'wfPR4') and ('raw', fr) not in maps:
                 maps[('raw', fr)] = alm_in_frame(raw_G, 'C', force) if rot else raw_G
             if r['field'] == 'obsPR4' and ('obsPR4', fr) not in maps:
                 maps[('obsPR4', fr)] = alm_in_frame(obs_G, 'C', force) if rot else obs_G
@@ -1133,7 +1151,11 @@ def main(cfg=config):
         if os.path.exists(_index_path(cfg)):
             with open(_index_path(cfg)) as f:
                 index = json.load(f)
+        only = set(cfg.get('only_runs') or [])
         for run in runs:
+            if only and run['key'] not in only:
+                print(f"[run] {run['key']}: omitida (only_runs); se leen sus resultados guardados")
+                continue
             for cat in (cats if run['footprint'] else [None]):
                 res = run_one(cfg, run, cat, cat_specs[(cat, run['frame'])], maps)
                 if res is not None:

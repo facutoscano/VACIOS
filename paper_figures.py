@@ -94,7 +94,7 @@ CONFIG = {
 
     # ---- per-figure options --------------------------------------------------------------
     'fig1': {
-        'catalogs': 'WH',            # 'WH', 'BOSS' or 'both'
+        'catalogs': 'both',            # 'WH', 'BOSS' or 'both'
         'cmb': 'PLANCK_PR4',           # map of the stamps (same run as Fig. 2)
         'cov': '',                     # '' (own mask), 'covACTxPR4', 'covAllPlanck'
         'cmap': 'RdBu_r',              # diverging, centred on 0
@@ -120,9 +120,12 @@ CONFIG = {
         ],
     },
     'fig6': {'catalogs': ['WH', 'BOSS'], 'show_full_sky': True, 'sharey': False},
-    'fig7': {'catalogs': ['WH', 'BOSS'], 'show_raw': True, 'lower': 'snr'},   # or 'residual'
+    # ws_obs: Websky curve compared with the data ('obsPR4_*' = one noise realization,
+    #         'wfPR4_*' = noiseless kappa + PR4 Wiener, i.e. its expectation value)
+    'fig7': {'catalogs': ['WH', 'BOSS'], 'show_raw': True, 'lower': 'snr',      # or 'residual'
+             'ws_obs': 'obsPR4_PR4'},
     'fig8': {'catalogs': ['WH', 'BOSS'], 'show_raw': True, 'show_fg': False,
-             'lower': 'snr', 'band_of': []},
+             'lower': 'snr', 'band_of': [], 'ws_obs': 'obsPR4_ACTPR4'},
 }
 
 DATA_MAPS_FILTER = '*'   # filter token in folder names (wiener/prefiltered/nofilter): matched by glob
@@ -135,6 +138,8 @@ WEBSKY_RUNS = {
     'raw_ACT':       (None, 'WSraw_ACT', 'covACTxPR4'),
     'noiseACT_ACT':  (None, 'WSnoiseACT_ACT', 'covACTxPR4'),
     'obsPR4_ACTPR4': (None, 'WSobsPR4s{seed}_ACTPR4', 'covACTxPR4'),
+    'wfPR4_PR4':     (None, 'WSwfPR4_PR4', ''),               # noiseless kappa + PR4 Wiener
+    'wfPR4_ACTPR4':  (None, 'WSwfPR4_ACTPR4', 'covACTxPR4'),
 }
 WEBSKY_LABELS = {
     'raw_FULL':      r'Websky, noiseless $\kappa$, full sky',
@@ -143,6 +148,8 @@ WEBSKY_LABELS = {
     'raw_ACT':       r'Websky, noiseless $\kappa$',
     'obsPR4_ACTPR4': r'Websky, $\kappa$ + PR4 noise + WF',
     'noiseACT_ACT':  r'Websky, ACT-like foregrounds',
+    'wfPR4_PR4':     r'Websky, noiseless $\kappa$ + WF',
+    'wfPR4_ACTPR4':  r'Websky, noiseless $\kappa$ + WF',
 }
 
 STATS_LINES = []
@@ -739,7 +746,8 @@ def _data_vs_websky(fignum, cfg, curves_data, ws_obs_key, ws_raw_key, extra=None
 def fig7():
     cfg = CONFIG['fig7']
     curves = [{'cmb': 'PLANCK_PR4', 'cov': '', 'color': 'k', 'marker': 'o', 'band': True, 'short': 'PR4'}]
-    _data_vs_websky(7, cfg, curves, 'obsPR4_PR4', 'raw_PR4', name='fig07_data_vs_websky_PR4')
+    _data_vs_websky(7, cfg, curves, cfg.get('ws_obs', 'obsPR4_PR4'), 'raw_PR4',
+                    name='fig07_data_vs_websky_PR4')
 
 
 def fig8():
@@ -752,7 +760,7 @@ def fig8():
          'band': 'PR4xACT' in cfg['band_of'], 'short': 'PR4'},
     ]
     extra = [('noiseACT_ACT', C['ws_fg'], '-.')] if cfg['show_fg'] else None
-    _data_vs_websky(8, cfg, curves, 'obsPR4_ACTPR4', 'raw_ACT', extra=extra,
+    _data_vs_websky(8, cfg, curves, cfg.get('ws_obs', 'obsPR4_ACTPR4'), 'raw_ACT', extra=extra,
                     name='fig08_data_vs_websky_ACT')
 
 

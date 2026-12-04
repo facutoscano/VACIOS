@@ -50,18 +50,19 @@ CONFIG = {
     'r_inner': 1.0,                    # inner range: r/R_v < r_inner
     'covariances': ['rand', 'jk'],     # first one = main table
 
-    # Websky template per case (keys of paper_figures.WEBSKY_RUNS). obsPR4_* = kappa + one PR4
-    # noise realization + PR4 Wiener filter. When the noiseless filtered run exists, add it to
-    # EXTRA_WEBSKY_RUNS below and use its key here.
+    # Websky template per case (keys of paper_figures.WEBSKY_RUNS):
+    #   wfPR4_*  = noiseless kappa + PR4 Wiener filter (expectation value; preferred)
+    #   obsPR4_* = kappa + one PR4 noise realization + PR4 Wiener filter
+    # If a wfPR4_* run is missing, the obsPR4_* one of the same footprint is used (noted in the table).
     # NB: there is no Websky template with the ACT filter; ACT data use the PR4-filtered one.
     'cases': [
         # label                 catalog  cmb            coverage       template
-        ('WH x PR4',            'WH',   'PLANCK_PR4', '',            'obsPR4_PR4'),
-        ('BOSS x PR4',          'BOSS', 'PLANCK_PR4', '',            'obsPR4_PR4'),
-        ('WH x ACT',            'WH',   'ACT',        'covACTxPR4',  'obsPR4_ACTPR4'),
-        ('WH x PR4 (ACT cov.)', 'WH',   'PLANCK_PR4', 'covACTxPR4',  'obsPR4_ACTPR4'),
-        ('BOSS x ACT',          'BOSS', 'ACT',        'covACTxPR4',  'obsPR4_ACTPR4'),
-        ('BOSS x PR4 (ACT cov.)', 'BOSS', 'PLANCK_PR4', 'covACTxPR4', 'obsPR4_ACTPR4'),
+        ('WH x PR4',            'WH',   'PLANCK_PR4', '',            'wfPR4_PR4'),
+        ('BOSS x PR4',          'BOSS', 'PLANCK_PR4', '',            'wfPR4_PR4'),
+        ('WH x ACT',            'WH',   'ACT',        'covACTxPR4',  'wfPR4_ACTPR4'),
+        ('WH x PR4 (ACT cov.)', 'WH',   'PLANCK_PR4', 'covACTxPR4',  'wfPR4_ACTPR4'),
+        ('BOSS x ACT',          'BOSS', 'ACT',        'covACTxPR4',  'wfPR4_ACTPR4'),
+        ('BOSS x PR4 (ACT cov.)', 'BOSS', 'PLANCK_PR4', 'covACTxPR4', 'wfPR4_ACTPR4'),
     ],
 }
 # e.g. 'wf_PR4': (None, 'WSwfPR4_PR4', '')  -> folder WS-<cat>_WSwfPR4_PR4_..._bkgrandoms_hpx
@@ -113,7 +114,14 @@ def amplitude(d, t, C, n, mask, Ct=None):
 def analyse(case, kind):
     label, cat, cmb, cov, tkey = case
     d = pf.data_run(cat, cmb, cov)
-    t = pf.websky_run(cat, tkey)
+    try:
+        t = pf.websky_run(cat, tkey)
+    except FileNotFoundError:
+        if not tkey.startswith('wfPR4'):
+            raise
+        tkey = tkey.replace('wfPR4', 'obsPR4')
+        print(f'[template] {label}: no noiseless run yet, using {tkey}')
+        t = pf.websky_run(cat, tkey)
     pf.same_bins(d, t)
     C, n = cov_of(d, kind)
     Ct, nt = cov_of(t, kind)
@@ -145,6 +153,9 @@ def write_txt(rows, path):
                 f"inner: r/R_v < {ri}\n")
         f.write("# chi2 Hartlap-corrected; sig = two-sided Gaussian equivalent of the PTE; "
                 "A +- sigma_A(stat) [sigma_A incl. template noise]; S/N = A/sigma_A(stat)\n")
+        first = CONFIG['covariances'][0]
+        f.write("# Websky templates: " + '; '.join(f"{r['case']}: {r['template']}"
+                                                 for r in rows if r['cov'] == first) + '\n')
         for kind in CONFIG['covariances']:
             f.write(f"\n## covariance: {kind}\n{head}\n{'-' * len(head)}\n")
             for r in (x for x in rows if x['cov'] == kind):
