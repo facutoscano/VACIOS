@@ -145,7 +145,7 @@ config.update({
         'WH':   {'PR4': 'auto', 'ACT': 'auto', 'ACT-PR4': 'auto'},
         'BOSS': {'PR4': 'auto', 'ACT': 'auto', 'ACT-PR4': 'auto'},
     },
-    'only_runs': None,     # p. ej. ['wfPR4_PR4', 'wfPR4_ACTPR4']: corre sólo esas; el resto se lee de disco
+    'only_runs': ['wfPR4_PR4', 'wfPR4_ACTPR4'],     # p. ej. ['wfPR4_PR4', 'wfPR4_ACTPR4']: corre sólo esas; el resto se lee de disco
     'compare_only': False,                     # True: no corre nada, lee lo guardado y compara
 })
 
