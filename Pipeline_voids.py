@@ -44,7 +44,7 @@ config = {
 
     'void_catalog': 'WH',               # 'WH' (Wen & Han) | 'BOSS' | 'BOTH' (both + comparison in columns)
     'N_seeds': 100,                     # number of Sparkling seed catalogues (None = single catalogue)
-    'seed_mode': 'merge',               # 'concat' | 'merge' (DBSCAN single catalogue) | 'both'
+    'seed_mode': 'both',               # 'concat' | 'merge' (DBSCAN single catalogue) | 'both'
     'merge_eps_mpch': 8.0,              # DBSCAN linking length [Mpc/h]
     'merge_min_frac': 0.4,              # a void must appear in >= this fraction of the seeds
     'merge_use_catalog_xyz': False,     # False -> comoving xyz recomputed from (l,b,z)
@@ -95,7 +95,7 @@ config = {
 
     # ---------------- Step control ----------------
     'run_step_1': True,
-    'force_rerun': True,               # True: ignore the stacking cache
+    'force_rerun': False,               # True: ignore the stacking cache
 }
 
 

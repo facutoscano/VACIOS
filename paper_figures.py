@@ -123,9 +123,9 @@ CONFIG = {
     # ws_obs: Websky curve compared with the data ('obsPR4_*' = one noise realization,
     #         'wfPR4_*' = noiseless kappa + PR4 Wiener, i.e. its expectation value)
     'fig7': {'catalogs': ['WH', 'BOSS'], 'show_raw': True, 'lower': 'snr',      # or 'residual'
-             'ws_obs': 'obsPR4_PR4'},
+             'ws_obs': 'wfPR4_PR4'},
     'fig8': {'catalogs': ['WH', 'BOSS'], 'show_raw': True, 'show_fg': False,
-             'lower': 'snr', 'band_of': [], 'ws_obs': 'obsPR4_ACTPR4'},
+             'lower': 'snr', 'band_of': [], 'ws_obs': 'wfPR4_ACTPR4'},
 }
 
 DATA_MAPS_FILTER = '*'   # filter token in folder names (wiener/prefiltered/nofilter): matched by glob
