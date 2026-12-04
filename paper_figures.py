@@ -54,7 +54,7 @@ CONFIG = {
     'websky_dir': '/home/ftoscano/Doctorado/Proyectos/WHVoidsCMB/Results/websky/lensing',
     'out_dir':    '/home/ftoscano/Doctorado/Proyectos/WHVoidsCMB/Results/paper_figures',
 
-    'figures': [1, 2, 3, 4, 5, 6, 7, 8],
+    'figures': [1, 2, 3, 4, 5, 6, 7, 8],    # 9 (concat vs merge) needs a seed_mode='both' run
     'formats': ('pdf', 'png'),
     'dpi_png': 300,
 
@@ -69,7 +69,7 @@ CONFIG = {
     # Error bars and S/N use this error:
     #   'jk'   : jackknife + uncertainty of <randoms> (the `err` of net_signal; default)
     #   'rand' : 1 sigma of one random stack x sqrt(1+1/N_rand) (diag of the chi^2 cov)
-    'error_kind': 'rand',
+    'error_kind': 'jk',
     'kappa_scale': 1e3,                # plot kappa in units of 10^-3
 
     # ---- style -------------------------------------------------------------------------
@@ -123,9 +123,16 @@ CONFIG = {
     # ws_obs: Websky curve compared with the data ('obsPR4_*' = one noise realization,
     #         'wfPR4_*' = noiseless kappa + PR4 Wiener, i.e. its expectation value)
     'fig7': {'catalogs': ['WH', 'BOSS'], 'show_raw': True, 'lower': 'snr',      # or 'residual'
-             'ws_obs': 'wfPR4_PR4'},
+             'ws_obs': 'obsPR4_PR4'},
+    # Fig 9: concat vs merge of the 100 seeds. Needs an S1 run with seed_mode='both'
+    # (folder token 'both100e8f0.4...'). Concat errors are ALWAYS jackknife: its randoms place one
+    # independent centre per concatenated entry, while each void is repeated in ~86 seeds, so the
+    # random scatter of the concat stack is underestimated by ~sqrt(86).
+    'fig9': {'catalog': 'WH', 'cmb': 'PLANCK_PR4', 'cov': '',
+             'selection': 'both100e8f0.4_z0.1-0.5_r35-70_maxRv2.5_d23all',
+             'show_seeds': True},          # 16-84% band of the 100 single-seed stacks
     'fig8': {'catalogs': ['WH', 'BOSS'], 'show_raw': True, 'show_fg': False,
-             'lower': 'snr', 'band_of': [], 'ws_obs': 'wfPR4_ACTPR4'},
+             'lower': 'snr', 'band_of': [], 'ws_obs': 'obsPR4_ACTPR4'},
 }
 
 DATA_MAPS_FILTER = '*'   # filter token in folder names (wiener/prefiltered/nofilter): matched by glob
@@ -168,13 +175,22 @@ def _cov_jk(J):
 class Run:
     """Net profile of one stacking run (background = <randoms>, as in bkg_mode='randoms')."""
 
-    def __init__(self, path, tag):
-        with open(path, 'rb') as f:
-            obj = pickle.load(f)
-        res = obj['results'][0]
-        if len(obj['results']) > 1:
-            warnings.warn(f'{os.path.basename(path)}: {len(obj["results"])} bins, using the first one')
-        self.path, self.tag, self.res, self.par = path, tag, res, obj.get('parameters', {})
+    def __init__(self, path, tag, catalog=None, res=None, par=None):
+        """catalog: 'merged' | 'concat' | 'single' picks that entry of a multi-result pkl
+        (seed_mode='both'); res/par: build directly from a result dict (per-seed stacks)."""
+        if res is None:
+            with open(path, 'rb') as f:
+                obj = pickle.load(f)
+            results = obj['results']
+            if catalog is not None:
+                results = [r for r in results if r.get('catalog') == catalog]
+                if not results:
+                    raise KeyError(f'{os.path.basename(path)}: no result with catalog={catalog!r}')
+            res = results[0]
+            if len(results) > 1:
+                warnings.warn(f'{os.path.basename(path)}: {len(results)} entries, using the first one')
+            par = obj.get('parameters', {})
+        self.path, self.tag, self.res, self.par = path, tag, res, par or {}
         mode = res.get('bkg_mode', 'randoms')
         if mode != 'randoms':
             raise NotImplementedError(f'{tag}: bkg_mode={mode!r}; only "randoms" is implemented here')
@@ -187,13 +203,14 @@ class Run:
         self.cov_single = np.cov(R, rowvar=False)
         self.band = np.sqrt(np.diag(self.cov_single))                  # 1 sigma of one random stack
         self.cov_rand = self.cov_single * (1 + 1 / self.n_rand)        # chi^2 covariance
-        self.cov_jk = _cov_jk(res['jk_profiles'])
+        J = res.get('jk_profiles')
+        self.cov_jk = _cov_jk(J) if J is not None and len(J) > 1 else np.full_like(self.cov_single, np.nan)
         self.err_jk = np.sqrt(np.diag(self.cov_jk) + np.diag(self.cov_single) / self.n_rand)
         self.err_rand = np.sqrt(np.diag(self.cov_rand))
         self.n_voids = int(res.get('n_voids', -1))
-        self.map = np.asarray(res['map'], float)
+        self.map = np.asarray(res['map'], float) if res.get('map') is not None else None
         self.max_Rvoid = float(self.par.get('max_Rvoid', 2.5))
-        self.method = res.get('profile_method', 'healpix' if path.rstrip('/').count('_hpx') else 'stamp')
+        self.method = res.get('profile_method', 'healpix' if str(path).count('_hpx') else 'stamp')
 
     def err(self, kind=None):
         kind = kind or CONFIG['error_kind']
@@ -240,7 +257,7 @@ def _glob_one(pattern, what):
 _CACHE = {}
 
 
-def data_run(cat, cmb, cov='', method=None, selection=None):
+def data_run(cat, cmb, cov='', method=None, selection=None, catalog=None):
     method = method or CONFIG['method']
     sel = selection or CONFIG['selection']
     cov_tok = f'{cov}_' if cov else ''
@@ -249,9 +266,11 @@ def data_run(cat, cmb, cov='', method=None, selection=None):
               f"{cov_tok}bkgrandoms{suf}")
     path = _glob_one(os.path.join(CONFIG['data_dir'], folder, 'Data_FullRun_*.pkl'),
                      f'data {cat}/{cmb}/{cov or "own mask"}/{method}')
-    if path not in _CACHE:
-        _CACHE[path] = Run(path, f'{cat}x{cmb}{"/" + cov if cov else ""}/{method}')
-    return _CACHE[path]
+    key = (path, catalog)
+    if key not in _CACHE:
+        _CACHE[key] = Run(path, f'{cat}x{cmb}{"/" + cov if cov else ""}/{method}'
+                          + (f'/{catalog}' if catalog else ''), catalog=catalog)
+    return _CACHE[key]
 
 
 def websky_run(cat, key, selection=None):
@@ -764,7 +783,50 @@ def fig8():
                     name='fig08_data_vs_websky_ACT')
 
 
-FIGS = {1: fig1, 2: fig2, 3: fig3, 4: fig4, 5: fig5, 6: fig6, 7: fig7, 8: fig8}
+def fig9():
+    cfg = CONFIG['fig9']
+    s = CONFIG['kappa_scale']
+    m = data_run(cfg['catalog'], cfg['cmb'], cfg['cov'], selection=cfg['selection'], catalog='merged')
+    c = data_run(cfg['catalog'], cfg['cmb'], cfg['cov'], selection=cfg['selection'], catalog='concat')
+    same_bins(m, c)
+    log_stats(9, f"{cfg['catalog']} x {cfg['cmb']} merged", m)
+    w = CONFIG['col_width']
+    fig = plt.figure(figsize=(w, w * 0.98))
+    ax, axl = profile_with_lower(fig, fig.add_gridspec(1, 1)[0])
+    frame_profile(ax, m.max_Rvoid)
+    draw_band(ax, m)
+    if cfg['show_seeds'] and c.res.get('seed_results'):
+        seeds = [Run(None, f'seed{k}', res=r, par=c.par) for k, r in enumerate(c.res['seed_results'])]
+        P = np.array([sr.net for sr in seeds])
+        lo, hi = np.percentile(P, [16, 84], axis=0)
+        ax.fill_between(m.r, lo * s, hi * s, color='#0072B2', alpha=0.18, lw=0, zorder=1,
+                        label=f'Single seeds (16-84%, {len(seeds)} seeds)')
+    e_c = c.err_jk                                       # see CONFIG['fig9']
+    ax.fill_between(c.r, (c.net - e_c) * s, (c.net + e_c) * s, color='#0072B2', alpha=0.30, lw=0, zorder=2)
+    ax.plot(c.r, c.net * s, '-', color='#0072B2', lw=1.3, zorder=3,
+            label=f'Concatenated ({c.n_voids} entries)')
+    draw_points(ax, m, 'k', 'o', nlab('Merged', m), zorder=6)
+    ax.set_ylabel(K_LABEL)
+    h, l = ax.get_legend_handles_labels()
+    k = next(i for i, x in enumerate(l) if x.startswith('Concatenated'))
+    h[k] = (Patch(color='#0072B2', alpha=0.30, lw=0), h[k])         # line + its JK band
+    ax.legend(h, l, loc='lower right', fontsize=CONFIG['font_size'] - 1)
+    corner_text(ax, f"{lab(cfg['catalog'])} $\\times$ {lab(cfg['cmb'])}", 'upper left')
+    headroom(ax, top=0.10, bottom=0.10)
+    frame_lower(axl, 'residual', m.max_Rvoid)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        d = (c.net - m.net) / m.err()
+    axl.plot(m.r, d, 'o-', color='#0072B2', ms=3, lw=0.7)
+    fit_lower_ylim(axl)
+    axl.set_ylabel(r'$\Delta\kappa/\sigma_{\rm merged}$')
+    axl.set_xlabel(X_LABEL)
+    STATS_LINES.append(f"[Fig 9] concat - merged: max |Delta|/sigma_merged = {np.nanmax(np.abs(d)):.2f}, "
+                       f"rms = {np.sqrt(np.nanmean(d ** 2)):.2f} (same voids: NOT a chi^2 test)")
+    fig.align_ylabels()
+    save(fig, 'fig09_concat_vs_merge')
+
+
+FIGS = {1: fig1, 2: fig2, 3: fig3, 4: fig4, 5: fig5, 6: fig6, 7: fig7, 8: fig8, 9: fig9}
 
 
 def main():
