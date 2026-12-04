@@ -169,8 +169,9 @@ def write_tex(rows, path):
              rf'$\chi^2_0/\nu\,(r<{ri:g}R_{{\rm v}})$ & $\sigma$ & $A$ & $\chi^2_{{\rm WS}}/\nu$ (PTE) \\',
              r'\hline']
     for r in (x for x in rows if x['cov'] == kind):
+        case_tex = r['case'].replace(' x ', r' $\times$ ')   # no backslash inside f-string (py<3.12)
         lines.append(
-            f"{r['case'].replace(' x ', r' $\times$ ')} & {r['N']} & "
+            f"{case_tex} & {r['N']} & "
             f"{fmt(r['chi2_full'])}/{r['p_full']} & {fmt(r['sig_full'])} & "
             f"{fmt(r['chi2_inner'])}/{r['p_inner']} & {fmt(r['sig_inner'])} & "
             f"${fmt(r['A_full'], '{:.2f}')}\\pm{fmt(r['sA_full'], '{:.2f}')}$ & "
