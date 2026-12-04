@@ -69,7 +69,7 @@ CONFIG = {
     # Error bars and S/N use this error:
     #   'jk'   : jackknife + uncertainty of <randoms> (the `err` of net_signal; default)
     #   'rand' : 1 sigma of one random stack x sqrt(1+1/N_rand) (diag of the chi^2 cov)
-    'error_kind': 'jk',
+    'error_kind': 'rand',
     'kappa_scale': 1e3,                # plot kappa in units of 10^-3
 
     # ---- style -------------------------------------------------------------------------
