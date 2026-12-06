@@ -94,7 +94,7 @@ CONFIG = {
 
     # ---- per-figure options --------------------------------------------------------------
     'fig1': {
-        'catalogs': 'both',            # 'WH', 'BOSS' or 'both'
+        'catalogs': 'WH',            # 'WH', 'BOSS' or 'both'
         'cmb': 'PLANCK_PR4',           # map of the stamps (same run as Fig. 2)
         'cov': '',                     # '' (own mask), 'covACTxPR4', 'covAllPlanck'
         'cmap': 'RdBu_r',              # diverging, centred on 0
