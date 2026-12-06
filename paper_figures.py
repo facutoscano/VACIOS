@@ -23,8 +23,10 @@ Figures
  4  WH profiles for every Planck lensing product on their common coverage.
  5  Profile estimator test: gnomonic stamps vs HEALPix pixels.
  6  Websky: noiseless and observed-like profiles in the PR4 and ACT footprints.
- 7  Data vs Websky, PR4 (WH | BOSS), S/N (or residual) below.
- 8  Data vs Websky, ACT footprint (WH | BOSS), S/N (or residual) below.
+ 7  Data vs Websky, PR4 (WH | BOSS), residual w.r.t. the template (or S/N) below.
+ 8  Data vs Websky, ACT footprint (WH | BOSS), residual (or S/N) below; ACT is compared with
+    a template only if an ACT-filtered Websky run is given (CONFIG['fig8']['act_template']).
+ 9  Concatenated vs merged multi-seed catalog (needs a seed_mode='both' run).
 
 A text file `figure_stats.txt` with the statistics of every curve drawn (chi^2 against
 zero, PTE, Gaussian-equivalent significance, chi^2 of data vs Websky) is written next to
@@ -67,10 +69,14 @@ CONFIG = {
 
     # ---- statistics --------------------------------------------------------------------
     # Error bars and S/N use this error:
-    #   'jk'   : jackknife + uncertainty of <randoms> (the `err` of net_signal; default)
-    #   'rand' : 1 sigma of one random stack x sqrt(1+1/N_rand) (diag of the chi^2 cov)
-    'error_kind': 'jk',
+    #   'jk'   : jackknife + uncertainty of <randoms> (the `err` of net_signal)
+    #   'rand' : 1 sigma of one random stack x sqrt(1+1/N_rand) (diag of the chi^2 cov; paper)
+    'error_kind': 'rand',              # paper: C^rand everywhere (Fig. 9 concat is always JK)
     'kappa_scale': 1e3,                # plot kappa in units of 10^-3
+    # Comparisons of two profiles on the SAME voids (different maps or estimators) use the
+    # covariance of the differences of the paired random stacks (same seeds, same region,
+    # same z and R_v -> same random positions). C_a + C_b grossly overestimates it.
+    'paired_tests': True,
 
     # ---- style -------------------------------------------------------------------------
     'use_tex': False,                  # True needs latex + cm-super + dvipng
@@ -86,9 +92,10 @@ CONFIG = {
     },
     'labels': {
         'WH': 'WH', 'BOSS': 'BOSS',
-        'PLANCK_PR4': 'Planck PR4', 'PLANCK_PR3': 'Planck PR3', 'PLANCK_inhom': 'PR3 inhom.',
-        'PLANCK_SZ': 'PR3 no SZ mask', 'PLANCK_SZ_deproj': 'PR3 tSZ-deproj.',
-        'PLANCK_CIBcomb': 'PR3 CIB-comb.', 'ACT': 'ACT DR6',
+        # PR3 names as in the text (Sec. II B 1 and Sec. IV C)
+        'PLANCK_PR4': 'Planck PR4', 'PLANCK_PR3': 'PR3 MV', 'PLANCK_inhom': 'PR3 inhom. filtering',
+        'PLANCK_SZ': 'PR3 no cluster mask', 'PLANCK_SZ_deproj': 'PR3 tSZ-deproj.',
+        'PLANCK_CIBcomb': 'PR3 MV+CIB', 'ACT': 'ACT DR6',
     },
     'show_N': True,                    # append (N = ...) to the legend entries of data
 
@@ -119,11 +126,17 @@ CONFIG = {
             {'catalog': 'BOSS', 'cmb': 'ACT', 'cov': ''},
         ],
     },
-    'fig6': {'catalogs': ['WH', 'BOSS'], 'show_full_sky': True, 'sharey': False},
+    # show_template: add the template of Table I (noiseless kappa + PR4 WF, 'wfPR4_*') to the
+    # panels, so that the PR4-like vs template comparison quoted in the text is visible.
+    'fig6': {'catalogs': ['WH', 'BOSS'], 'show_full_sky': True, 'sharey': False,
+             'show_template': True},
     # ws_obs: Websky curve compared with the data ('obsPR4_*' = one noise realization,
-    #         'wfPR4_*' = noiseless kappa + PR4 Wiener, i.e. its expectation value)
-    'fig7': {'catalogs': ['WH', 'BOSS'], 'show_raw': True, 'lower': 'snr',      # or 'residual'
-             'ws_obs': 'obsPR4_PR4'},
+    #         'wfPR4_*' = noiseless kappa + PR4 Wiener = the template of Table I)
+    # lower: 'residual' = (data - template)/sqrt(sigma_d^2 + sigma_t^2), i.e. what enters chi^2_WS.
+    #        'snr' = S/N of the data; ws_snr adds the S/N of the template, computed with ITS OWN
+    #        noise (LSS only, N_WS voids): not comparable with the data, off by default.
+    'fig7': {'catalogs': ['WH', 'BOSS'], 'show_raw': True, 'lower': 'residual', 'ws_snr': False,
+             'ws_obs': 'wfPR4_PR4'},
     # Fig 9: concat vs merge of the 100 seeds. Needs an S1 run with seed_mode='both'
     # (folder token 'both100e8f0.4...'). Concat errors are ALWAYS jackknife: its randoms place one
     # independent centre per concatenated entry, while each void is repeated in ~86 seeds, so the
@@ -131,8 +144,12 @@ CONFIG = {
     'fig9': {'catalog': 'WH', 'cmb': 'PLANCK_PR4', 'cov': '',
              'selection': 'both100e8f0.4_z0.1-0.5_r35-70_maxRv2.5_d23all',
              'show_seeds': True},          # 16-84% band of the 100 single-seed stacks
+    # ACT has its own filter: the PR4-filtered template is NOT its model. ACT is compared with
+    # a template only if 'act_template' names a Websky run with the ACT filter (e.g. 'wfACT_ACTPR4',
+    # once it exists); otherwise ACT is drawn but left out of the residual panel and of chi^2_WS.
     'fig8': {'catalogs': ['WH', 'BOSS'], 'show_raw': True, 'show_fg': False,
-             'lower': 'snr', 'band_of': [], 'ws_obs': 'obsPR4_ACTPR4'},
+             'lower': 'residual', 'ws_snr': False, 'band_of': [], 'ws_obs': 'wfPR4_ACTPR4',
+             'act_template': None},
 }
 
 DATA_MAPS_FILTER = '*'   # filter token in folder names (wiener/prefiltered/nofilter): matched by glob
@@ -147,16 +164,20 @@ WEBSKY_RUNS = {
     'obsPR4_ACTPR4': (None, 'WSobsPR4s{seed}_ACTPR4', 'covACTxPR4'),
     'wfPR4_PR4':     (None, 'WSwfPR4_PR4', ''),               # noiseless kappa + PR4 Wiener
     'wfPR4_ACTPR4':  (None, 'WSwfPR4_ACTPR4', 'covACTxPR4'),
+    # to be run: noiseless kappa + ACT Wiener filter (needs W_L of ACT), template for ACT
+    'wfACT_ACTPR4':  (None, 'WSwfACT_ACTPR4', 'covACTxPR4'),
 }
+# 'PR4-like' = the name used in the text for kappa + PR4 noise + PR4 WF
 WEBSKY_LABELS = {
     'raw_FULL':      r'Websky, noiseless $\kappa$, full sky',
     'raw_PR4':       r'Websky, noiseless $\kappa$',
-    'obsPR4_PR4':    r'Websky, $\kappa$ + PR4 noise + WF',
+    'obsPR4_PR4':    r'Websky, PR4-like ($\kappa$ + noise + WF)',
     'raw_ACT':       r'Websky, noiseless $\kappa$',
-    'obsPR4_ACTPR4': r'Websky, $\kappa$ + PR4 noise + WF',
+    'obsPR4_ACTPR4': r'Websky, PR4-like ($\kappa$ + noise + WF)',
     'noiseACT_ACT':  r'Websky, ACT-like foregrounds',
-    'wfPR4_PR4':     r'Websky, noiseless $\kappa$ + WF',
-    'wfPR4_ACTPR4':  r'Websky, noiseless $\kappa$ + WF',
+    'wfPR4_PR4':     r'Websky, noiseless $\kappa$ + PR4 WF',
+    'wfPR4_ACTPR4':  r'Websky, noiseless $\kappa$ + PR4 WF',
+    'wfACT_ACTPR4':  r'Websky, noiseless $\kappa$ + ACT WF',
 }
 
 STATS_LINES = []
@@ -197,6 +218,7 @@ class Run:
         self.r = np.asarray(res['r_frac'], float)
         P = np.asarray(res['profile'], float)
         R = np.asarray(res['null_profiles_rand'], float)
+        self.R = R                                                     # random stacks (paired tests)
         self.n_rand = len(R)
         self.rbar = np.nanmean(R, 0)
         self.net = P - self.rbar
@@ -235,11 +257,54 @@ def chi2_test(a, b=None, hartlap=True):
     return {'chi2': c2, 'p': p, 'pte': pte, 'sigma': sig, 'h': h}
 
 
-def log_stats(fig, label, a, b=None):
-    t = chi2_test(a, b)
-    what = 'vs 0' if b is None else f'vs {b.tag}'
-    line = (f"[Fig {fig}] {label:<48s} {what:<28s} N={a.n_voids:5d}  "
+def paired_cov(a, b):
+    """Covariance of net_a - net_b for profiles on the same voids, from the differences of the
+    paired random stacks (random j of a and of b have the same positions, z and R_v)."""
+    if a.n_rand != b.n_rand or a.R.shape != b.R.shape:
+        raise ValueError(f'paired test: {a.tag} and {b.tag} have different random sets')
+    if a.n_voids != b.n_voids:
+        warnings.warn(f'paired test: {a.tag} ({a.n_voids}) and {b.tag} ({b.n_voids}) '
+                      'have different voids; the randoms are probably NOT paired')
+    D = a.R - b.R
+    return np.cov(D, rowvar=False) * (1 + 1 / a.n_rand)
+
+
+def chi2_paired(a, b, hartlap=True):
+    """chi^2 of net_a - net_b with the paired-random covariance, Hartlap-corrected."""
+    d = a.net - b.net
+    C = paired_cov(a, b)
+    good = np.isfinite(d) & np.isfinite(np.diag(C))
+    p = int(good.sum())
+    N = a.n_rand
+    h = (N - p - 2) / (N - 1) if hartlap else 1.0
+    c2 = float(h * d[good] @ np.linalg.pinv(C[np.ix_(good, good)]) @ d[good])
+    pte = float(chi2_dist.sf(c2, p))
+    sig = float(norm.isf(pte / 2)) if pte > 0 else np.inf
+    return {'chi2': c2, 'p': p, 'pte': pte, 'sigma': sig, 'h': h}
+
+
+def relative_amplitude(a, ref):
+    """Fractional amplitude of a relative to ref on the same voids: fits net_a - net_ref = delta *
+    net_ref with the paired covariance; delta, sigma_delta. (The noise of ref in the regressor is
+    neglected: fine while ref is detected at S/N >> 1.)"""
+    d = a.net - ref.net
+    Ci = (ref.n_rand - len(d) - 2) / (ref.n_rand - 1) * np.linalg.pinv(paired_cov(a, ref))
+    t = ref.net
+    F = float(t @ Ci @ t)
+    return float(t @ Ci @ d) / F, F ** -0.5
+
+
+def log_stats(fig, label, a, b=None, paired=False, amplitude=False):
+    """paired=True: a and b on the same voids -> paired-random covariance (if CONFIG allows).
+    amplitude=True (with b): also log the fractional amplitude of a relative to b."""
+    paired = paired and b is not None and CONFIG['paired_tests']
+    t = chi2_paired(a, b) if paired else chi2_test(a, b)
+    what = 'vs 0' if b is None else f'vs {b.tag}' + (' [paired]' if paired else '')
+    line = (f"[Fig {fig}] {label:<48s} {what:<44s} N={a.n_voids:5d}  "
             f"chi2={t['chi2']:6.1f}/{t['p']}  PTE={t['pte']:.2e}  ({t['sigma']:.1f} sigma)")
+    if amplitude and paired:
+        dA, sA = relative_amplitude(a, b)
+        line += f"  A/A_ref - 1 = {100 * dA:+.0f} +- {100 * sA:.0f}%"
     STATS_LINES.append(line)
     print('   ' + line)
 
@@ -285,6 +350,17 @@ def websky_run(cat, key, selection=None):
     if path not in _CACHE:
         _CACHE[path] = Run(path, f'Websky {cat}/{key}')
     return _CACHE[path]
+
+
+def websky_run_or_none(cat, key):
+    """websky_run, or None (with a warning) if that run does not exist yet."""
+    if key is None:
+        return None
+    try:
+        return websky_run(cat, key)
+    except FileNotFoundError as e:
+        warnings.warn(f'Websky run {cat}/{key} not found, skipped:\n{e}')
+        return None
 
 
 def same_bins(*runs):
@@ -396,11 +472,13 @@ def draw_snr(ax, run, color, marker='o', dx=0.0, mfc=None, line=False, ls='-'):
                 mfc=mfc or color, mew=0.8, zorder=4)
 
 
-def draw_residual(ax, a, b, color, marker='o', dx=0.0):
-    """(net_a - net_b)/sqrt(err_a^2 + err_b^2) per bin (bins are correlated: see chi^2 in stats)."""
+def draw_residual(ax, a, b, color, marker='o', dx=0.0, mfc=None):
+    """(net_a - net_b)/sqrt(err_a^2 + err_b^2) per bin, for INDEPENDENT a and b (data vs Websky).
+    Bins are correlated: the test is the chi^2 in figure_stats.txt."""
     with np.errstate(divide='ignore', invalid='ignore'):
         y = (a.net - b.net) / np.hypot(a.err(), b.err())
-    ax.plot(a.r + dx, y, marker=marker, ls='-', lw=0.7, color=color, ms=3.2, zorder=4)
+    ax.plot(a.r + dx, y, marker=marker, ls='-', lw=0.7, color=color, ms=3.2,
+            mfc=mfc or color, mew=0.8, zorder=4)
 
 
 def corner_text(ax, text, loc='upper left', **kw):
@@ -572,7 +650,7 @@ def fig3():
             warnings.warn(f'Fig 3 {cat}: ACT and PR4 use different voids ({a.n_voids} vs {b.n_voids})')
         log_stats(3, f'{cat} x ACT ({cfg["cov"]})', a)
         log_stats(3, f'{cat} x PR4 ({cfg["cov"]})', b)
-        log_stats(3, f'{cat} ACT - PR4 (NB: same voids, correlated)', a, b)
+        log_stats(3, f'{cat} ACT - PR4 (same voids)', a, b, paired=True)
         ax, axl = _two_dataset_panel(
             fig, gs[gi], a, b, lab('ACT'), lab('PLANCK_PR4'), C['ACT'], C['PR4xACT'], cfg['band_of'],
             xlabel=(i == len(cats) - 1), legend=False)
@@ -608,6 +686,7 @@ def fig4():
         ax.plot(run.r + dx, run.net * s, marker=markers[k], ls='-', lw=0.8, ms=3.0, color=palette[k],
                 mfc='white', mew=0.8, zorder=3, label=lab(m))
         log_stats(4, f'{cat} x {m} ({cfg["cov"]})', run)
+        log_stats(4, f'{cat} {m} - {cfg["ref"]} (same voids)', run, ref, paired=True, amplitude=True)
     draw_points(ax, ref, 'k', 'o', lab(cfg['ref']), zorder=6)
     log_stats(4, f'{cat} x {cfg["ref"]} ({cfg["cov"]})', ref)
     ax.set_xlabel(X_LABEL); ax.set_ylabel(K_LABEL)
@@ -634,6 +713,7 @@ def fig5():
         same_bins(st, hp)
         log_stats(5, f"{p['catalog']} x {p['cmb']} stamp", st)
         log_stats(5, f"{p['catalog']} x {p['cmb']} healpix", hp)
+        log_stats(5, f"{p['catalog']} x {p['cmb']} stamp - healpix", st, hp, paired=True)
         ax, axl = profile_with_lower(fig, gs[0, j])
         frame_profile(ax, hp.max_Rvoid)
         draw_band(ax, hp)
@@ -657,6 +737,8 @@ def fig6():
     cfg = CONFIG['fig6']
     C = CONFIG['colors']
     cats = cfg['catalogs']
+    # (key, colour, linestyle); the template (wf*) is drawn without band, in black, on top
+    tmpl = {'PR4': 'wfPR4_PR4', 'ACT': 'wfPR4_ACTPR4'} if cfg.get('show_template') else {}
     rows = [
         ('PR4', [('raw_FULL', C['ws_full'], ':'), ('raw_PR4', C['ws_raw'], '--'),
                  ('obsPR4_PR4', C['ws_obs'], '-')]),
@@ -664,21 +746,35 @@ def fig6():
                  ('noiseACT_ACT', C['ws_fg'], '-.')]),
     ]
     w = CONFIG['page_width']
-    fig, axes = plt.subplots(2, len(cats), figsize=(w, 4.8), sharex=True, sharey=cfg['sharey'],
+    fig, axes = plt.subplots(2, len(cats), figsize=(w, 5.0), sharex=True, sharey=cfg['sharey'],
                              squeeze=False, gridspec_kw={'hspace': 0.06,
                                                          'wspace': 0.06 if cfg['sharey'] else 0.22})
     for i, (foot, curves) in enumerate(rows):
         for j, cat in enumerate(cats):
             ax = axes[i, j]
             frame_profile(ax)
+            runs = {}
             for key, col, ls in curves:
                 if key == 'raw_FULL' and not cfg['show_full_sky']:
                     continue
                 run = websky_run(cat, key)
+                runs[key] = run
                 draw_curve(ax, run, col, ls, nlab(WEBSKY_LABELS[key].replace('Websky, ', ''), run),
                            alpha=0.18 if key != 'noiseACT_ACT' else 0.3)
                 if j == 0 or key != 'raw_FULL':
                     log_stats(6, f'Websky {cat if key != "raw_FULL" else "ALL"} {key}', run)
+            t = websky_run_or_none(cat, tmpl.get(foot))
+            if t is not None:
+                draw_curve(ax, t, 'k', '-', WEBSKY_LABELS[tmpl[foot]].replace('Websky, ', '')
+                           + ' (template)', shade=False, zorder=4)
+                log_stats(6, f'Websky {cat} {tmpl[foot]}', t)
+                obs = runs.get('obsPR4_PR4' if foot == 'PR4' else 'obsPR4_ACTPR4')
+                if obs is not None:   # same voids, same randoms: paired
+                    log_stats(6, f'Websky {cat} PR4-like - template', obs, t, paired=True)
+            # subsets of the full-sky voids: C_a + C_b (conservative, NOT paired)
+            if 'raw_FULL' in runs and 'raw_PR4' in runs:
+                log_stats(6, f'Websky {cat} footprint - full sky (subset: conservative)',
+                          runs['raw_PR4'], runs['raw_FULL'])
             foot_txt = 'Planck PR4 mask' if foot == 'PR4' else r'ACT $\cap$ PR4 footprint'
             corner_text(ax, f'{lab(cat)} footprint\n{foot_txt}', 'upper left')
             ax.legend(loc='lower right', fontsize=CONFIG['font_size'] - 1.5)
@@ -687,7 +783,7 @@ def fig6():
             if i == len(rows) - 1:
                 ax.set_xlabel(X_LABEL)
     for ax in (axes[:, 0] if cfg['sharey'] else axes.ravel()):
-        headroom(ax, top=0.30, bottom=0.45)          # room for the corner text and the legend
+        headroom(ax, top=0.30, bottom=0.60)          # room for the corner text and the legend
     save(fig, 'fig06_websky_overview')
 
 
@@ -712,6 +808,11 @@ def _data_vs_websky(fignum, cfg, curves_data, ws_obs_key, ws_raw_key, extra=None
         ws = websky_run(cat, ws_obs_key)
         runs = [(spec, data_run(cat, spec['cmb'], spec['cov'])) for spec in curves_data]
         same_bins(ws, *[r for _, r in runs])
+        # template of each data set: spec['ws_key'] (missing key -> ws_obs; None -> no template)
+        tmpl = {}
+        for k, (spec, _) in enumerate(runs):
+            key = spec.get('ws_key', ws_obs_key)
+            tmpl[k] = ws if key == ws_obs_key else websky_run_or_none(cat, key)
         if len({r.n_voids for _, r in runs}) > 1:
             warnings.warn(f'Fig {fignum} {cat}: data sets with different voids')
         for spec, r in runs:
@@ -727,20 +828,28 @@ def _data_vs_websky(fignum, cfg, curves_data, ws_obs_key, ws_raw_key, extra=None
             log_stats(fignum, f'Websky {cat} {key}', we)
         draw_curve(ax, ws, C['ws_obs'], '-', WEBSKY_LABELS[ws_obs_key])
         log_stats(fignum, f'Websky {cat} {ws_obs_key}', ws)
+        for k, (spec, _) in enumerate(runs):        # extra templates (e.g. ACT-filtered)
+            t = tmpl[k]
+            if t is not None and t is not ws:
+                draw_curve(ax, t, spec['color'], '-.', WEBSKY_LABELS[spec['ws_key']], alpha=0.2)
+                log_stats(fignum, f"Websky {cat} {spec['ws_key']}", t)
         nd = len(runs)
         for k, (spec, r) in enumerate(runs):
             off = dx * (k - (nd - 1) / 2)
             draw_points(ax, r, spec['color'], spec['marker'], lab(spec['cmb']), dx=off, mfc=spec.get('mfc'))
             log_stats(fignum, f"{cat} x {spec['cmb']} {spec['cov']}", r)
-            log_stats(fignum, f"{cat} x {spec['cmb']} {spec['cov']}", r, ws)
+            t = tmpl[k]
+            if t is not None:                        # data and Websky are independent: C_a + C_b
+                log_stats(fignum, f"{cat} x {spec['cmb']} {spec['cov']}", r, t)
             if cfg['lower'] == 'snr':
                 draw_snr(axl, r, spec['color'], spec['marker'], dx=off, mfc=spec.get('mfc'))
-            else:
-                draw_residual(axl, r, ws, spec['color'], spec['marker'], dx=off)
+            elif t is not None:
+                draw_residual(axl, r, t, spec['color'], spec['marker'], dx=off, mfc=spec.get('mfc'))
         if cfg['lower'] == 'snr':
-            draw_snr(axl, ws, C['ws_obs'], line=True)
+            if cfg.get('ws_snr', False):
+                draw_snr(axl, ws, C['ws_obs'], line=True)
         else:
-            axl.set_ylabel(r'$(\kappa-\kappa_{\rm Websky})/\sigma$')
+            axl.set_ylabel(r'$(\kappa-\kappa_{\rm WS})/\sigma$')
         fit_lower_ylim(axl)
         axl.set_xlabel(X_LABEL)
         if j == 0 or not sharey:
@@ -774,7 +883,8 @@ def fig8():
     C = CONFIG['colors']
     curves = [
         {'cmb': 'ACT', 'cov': 'covACTxPR4', 'color': C['ACT'], 'marker': 'o',
-         'band': 'ACT' in cfg['band_of'], 'short': 'ACT'},
+         'band': 'ACT' in cfg['band_of'], 'short': 'ACT',
+         'ws_key': cfg.get('act_template')},       # None: ACT is not compared with a template
         {'cmb': 'PLANCK_PR4', 'cov': 'covACTxPR4', 'color': C['PR4xACT'], 'marker': 's', 'mfc': 'white',
          'band': 'PR4xACT' in cfg['band_of'], 'short': 'PR4'},
     ]
@@ -790,6 +900,8 @@ def fig9():
     c = data_run(cfg['catalog'], cfg['cmb'], cfg['cov'], selection=cfg['selection'], catalog='concat')
     same_bins(m, c)
     log_stats(9, f"{cfg['catalog']} x {cfg['cmb']} merged", m)
+    if CONFIG['error_kind'] != 'rand':
+        warnings.warn("Fig 9: error_kind != 'rand'; the merged errors will not match Fig. 2")
     w = CONFIG['col_width']
     fig = plt.figure(figsize=(w, w * 0.98))
     ax, axl = profile_with_lower(fig, fig.add_gridspec(1, 1)[0])
@@ -842,9 +954,12 @@ def main():
         print(f'[Fig {n}]')
         FIGS[n]()
     os.makedirs(CONFIG['out_dir'], exist_ok=True)
-    head = (f"# error_kind={CONFIG['error_kind']} | chi2 with random covariances (C_a+C_b), "
-            f"Hartlap-corrected; sigma = two-sided Gaussian equivalent of the PTE\n"
-            f"# 'vs Websky': data and Websky are independent; ACT vs PR4 on the same voids are NOT\n")
+    head = (f"# error_kind={CONFIG['error_kind']} | chi2 Hartlap-corrected; sigma = two-sided Gaussian "
+            f"equivalent of the PTE (chi^2 distribution)\n"
+            f"# 'vs 0': C^rand | 'vs X': C_a + C_b (independent profiles, e.g. data vs Websky)\n"
+            f"# 'vs X [paired]': same voids, covariance of the differences of the paired random stacks"
+            f"{'' if CONFIG['paired_tests'] else ' (DISABLED: paired_tests=False)'}\n"
+            f"# A/A_ref - 1: fractional amplitude relative to the reference on the same voids\n")
     with open(os.path.join(CONFIG['out_dir'], 'figure_stats.txt'), 'w') as f:
         f.write(head + '\n'.join(STATS_LINES) + '\n')
     print(f"[stats] {os.path.join(CONFIG['out_dir'], 'figure_stats.txt')}")
