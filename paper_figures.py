@@ -27,8 +27,8 @@ Figures (numbered as in the paper)                                          widt
   8  Data vs Websky template, PR4 (WH / BOSS rows), residual below.          column
   9  Data vs Websky template, ACT x PR4 coverage (WH / BOSS rows).           column
  10  Profile fits (HSW, P13): WH x PR4 | BOSS x PR4, residuals below.        page
- 11  Fitted delta_c and r_s (medians, 68%): data and Websky.                 column
- 12  Posterior contours of the fits (needs chains_<case>.npz).                column
+ 11  Posteriors of delta_c and r_s (half-violins + median, 68%), every case.   column
+ 12  68/95% contours of WH x PR4 with the Websky fits (needs the chains).     page
 
 Colours are fixed across figures: data PR4 black, ACT vermillion, PR4 on the ACT coverage
 blue; the Websky TEMPLATE (noiseless kappa + PR4 Wiener filter) is always bluish green, the
@@ -44,8 +44,8 @@ with CONFIG['fits']['pattern'] (default 'fitprofile_CMB_{case}_*.dat', case e.g.
   drawn in the panel: a WARNING is issued if they differ (the fit and the figure would not be
   on the same voids/mask). The chi^2 of each fit is recomputed with C^rand (Hartlap) and the
   number of free parameters, and written to figure_stats.txt next to the one in the file.
-  Posterior samples for Fig. 12 go in chains_<case>.npz next to the .dat, with <M>_chain
-  (n_samples x n_par, after burn-in) and <M>_params (names, e.g. ['dc', 'rs', 'S']).
+  Posterior samples (Figs 11-12): Franco's emcee HDF5 files fitting_<case>_*.hdf5 in
+  <fits dir>/chains (needs h5py and getdist; Gaussian KDE with the prior as boundary).
   (An .npz with r, M_best[, M_lo, M_hi, M_chain, M_params] is also accepted.)
 
 A text file `figure_stats.txt` with the statistics of every curve drawn (chi^2 against
@@ -54,6 +54,8 @@ to the figures. Numbers are NOT printed on the figures.
 """
 import argparse
 import glob
+import time
+import difflib
 import os
 import pickle
 import warnings
@@ -64,6 +66,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch, Circle
+from matplotlib.colors import to_rgba
 from scipy.stats import chi2 as chi2_dist, norm
 from scipy.ndimage import gaussian_filter
 
@@ -114,7 +117,7 @@ CONFIG = {
         'ws_full': '0.35', 'ws_fg': '#E69F00',
         'stamp': '#CC79A7',            # gnomonic-stamp estimator (Fig. 5)
         'concat': '#0072B2',           # concatenated catalog (Fig. 6)
-        'HSW': '#999933', 'P13': '#882255',   # wine / olive (Tol muted); CVD-checked pair
+        'HSW': '#999933', 'P13': '#882255',   # olive / wine (Tol muted); CVD-checked pair
         'band': '0.82',
     },
     'labels': {
@@ -191,6 +194,16 @@ CONFIG = {
         'pattern': 'fitprofile_{case}_z*.dat',        # {case} from the panels below
         'models': ['HSW', 'P13'],
         'linestyles': {'HSW': '-', 'P13': '--'},
+        # posterior samples (Figs 11-12): emcee HDF5 files, one per case, in <dir>/chains
+        'chains_dir': None,                           # None: <dir>/chains
+        'chain_pattern': 'fitting_{case}_z*.hdf5',
+        'chain_group': 'emcee/{model}/kappa/cov_cmb',          # 'chain' (steps, walkers, npar)
+        'summary_group': 'fitedparams/{model}/kappa/cov_cmb',  # attrs <p>_median, _err, _lim, chi2_red
+        'chain_params': {'HSW': ['dc', 'rs', 'a', 'b'], 'P13': ['dc', 'rs', 'S']},  # column order
+        'burn': 500, 'thin': 5,                       # steps; tau = 30-210 steps, 5000 steps run
+        # getdist KDE (Gaussian kernel; the prior limits of the file are the boundaries)
+        'kde': {'smooth_scale_1D': 0.3, 'smooth_scale_2D': 0.4, 'fine_bins_2D': 512,
+                'boundary_correction_order': 1},
     },
     # panels: case (-> fit_<case>.npz) and data run: catalog/cmb/cov, or catalog/websky key
     # The data run of each panel must be the one the fit used: checked against the residuals.
@@ -198,31 +211,38 @@ CONFIG = {
         {'case': 'CMB_WH_PLANCK',   'catalog': 'WH',   'cmb': 'PLANCK_PR4', 'cov': ''},
         {'case': 'CMB_BOSS_PLANCK', 'catalog': 'BOSS', 'cmb': 'PLANCK_PR4', 'cov': ''},
     ], 'layout': 'horizontal', 'sharey': True},
-    # Fig 11: medians and 68% intervals of delta_c and r_s, one row per case
+    # Fig 11: half-violins (1D posteriors) + median and 68% of delta_c and r_s, one row per case.
+    # A plain string starts a group (bold header + separator); tuples are (case, label).
     'fig11': {'params': ['dc', 'rs'],
-              # a plain string starts a group (bold header + separator); tuples are (case, label)
               'summary': ['PR4 footprint',
                           ('CMB_WH_PLANCK', r'WH $\times$ PR4'),
                           ('CMB_BOSS_PLANCK', r'BOSS $\times$ PR4'),
-                          ('SIM_WH_Websky-as-PLANCK-WF', 'Websky WH, filtered'),
-                          ('SIM_WH_Websky-as-PLANCK-RAW', 'Websky WH, unfiltered'),
+                          ('SIM_WH_Websky-as-PLANCK-WF', 'Websky, filtered'),
+                          ('SIM_WH_Websky-as-PLANCK-RAW', 'Websky, unfiltered'),
                           r'ACT$\cap$PR4 footprint',
                           ('CMB_WH_ACT', r'WH $\times$ ACT'),
                           ('CMB_WH_PLANCK-in-ACT', r'WH $\times$ PR4'),
                           ('CMB_BOSS_ACT', r'BOSS $\times$ ACT'),
                           ('CMB_BOSS_PLANCK-in-ACT', r'BOSS $\times$ PR4'),
-                          ('SIM_WH_Websky-as-PLANCK-in-ACT-WF', 'Websky WH, filtered'),
-                          ('SIM_WH_Websky-as-ACT', 'Websky WH, unfiltered')],
-              # uniform priors of Table (tab:priors); the axes span the prior and a row whose 68%
-              # interval covers > prior_frac of the 68% interval of the flat prior is flagged
-              'prior': {'dc': (-1.0, 0.0), 'rs': (0.5, 2.5)}, 'prior_frac': 0.8,
+                          ('SIM_WH_Websky-as-PLANCK-in-ACT-WF', 'Websky, filtered'),
+                          ('SIM_WH_Websky-as-ACT', 'Websky, unfiltered')],
+              # x range = prior (HSW r_s prior starts at 0.01: mass below 0.5 is reported in the stats)
+              'xlim': {'dc': (-1.0, 0.0), 'rs': (0.5, 2.5)},
+              'prior_frac': 0.8,              # 68% wider than prior_frac x 68% of the prior: flagged
+              'row_h': 0.5, 'head_gap': 0.7, 'half_height': 0.42, 'marker_offset': 0.13,
               'tex': {'dc': r'$\delta_c$', 'rs': r'$r_s/R_{\rm v}$', 'a': r'$\alpha$',
                       'b': r'$\beta$', 'S': r'$S$'}},
-    # Fig 12: posterior contours; needs chains_<case>.npz (<M>_chain, <M>_params) next to the
-    # .dat files. overlay: a second case drawn in grey (e.g. the filtered Websky)
+    # Fig 12: 68/95% contours of the data (filled) and the Websky fits (lines) on the same voids'
+    # footprint. Websky in black/grey, NOT the template green of Figs 7-9: green and the olive of
+    # HSW are hard to tell apart (Delta E 12.7, normal vision). layout: 'split' (one triangle per
+    # model, page width) or 'single' (all models in one triangle, column width).
     'fig12': {'case': 'CMB_WH_PLANCK', 'title': r'WH $\times$ PR4', 'params': ['dc', 'rs'],
-              'overlay': {'case': 'SIM_WH_Websky-as-PLANCK-WF', 'models': ['P13', 'HSW'],
-                          'color': '0.45', 'label': 'Websky'},
+              'models': ['HSW', 'P13'], 'layout': 'single',
+              'compare': [{'case': 'SIM_WH_Websky-as-PLANCK-WF', 'label': 'Websky, filtered',
+                           'color': 'k', 'ls': '-'},
+                          #{'case': 'SIM_WH_Websky-as-PLANCK-RAW', 'label': 'Websky, unfiltered',
+                          # 'color': '0.5', 'ls': '--'}],
+              'ranges': {},                   # e.g. {'dc': (-0.9, 0.0)}; empty: posterior bulk
               'tex': {'dc': r'$\delta_c$', 'rs': r'$r_s/R_{\rm v}$'}},
 }
 
@@ -1097,7 +1117,10 @@ def load_fit(case):
     if not hits:
         npz = os.path.join(cfg['dir'], f'fit_{case}.npz')
         if not os.path.exists(npz):
-            warnings.warn(f'fit {case}: no file in {cfg["dir"]}; profile drawn without fits')
+            have = sorted(os.path.basename(f) for f in glob.glob(os.path.join(cfg['dir'], '*.dat')))
+            near = difflib.get_close_matches(f'fitprofile_{case}_z010-050.dat', have, n=3, cutoff=0.6)
+            warnings.warn(f'fit {case}: no file matching {cfg.get("pattern")} in {cfg["dir"]}'
+                          + (f'; closest names: {near}' if near else '') + '; profile drawn without fits')
             return None
         hits = [npz]
     path = hits[0]
@@ -1146,7 +1169,7 @@ def check_fit_data(case, run, fit, tol=0.3):
         STATS_LINES.append(line)
         if bad:
             warnings.warn(line)
-        return                                              # same data for every model
+        return line                                         # same data for every model
 
 
 def panel_run(p):
@@ -1247,183 +1270,383 @@ def fig10():
 
 
 
-def _contour_levels(H, fracs=(0.393, 0.865)):
-    """Density levels enclosing the given fractions (1 and 2 sigma in 2D)."""
-    Hs = np.sort(H.ravel())[::-1]
-    cs = np.cumsum(Hs) / Hs.sum()
-    return sorted(Hs[np.searchsorted(cs, f)] for f in fracs)
+# ---- posterior samples (Figs 11-12): Franco's emcee HDF5 files ---------------------------------
+_CHAINS = {}
 
 
-def fig11():
-    """Medians and 68% intervals of delta_c and r_s for every case (Franco's .dat footers)."""
-    _fig11_summary(CONFIG['fig11'])
+def _chain_path(case):
+    cfg = CONFIG['fits']
+    d = cfg.get('chains_dir') or os.path.join(cfg['dir'], 'chains')
+    hits = sorted(glob.glob(os.path.join(d, cfg['chain_pattern'].format(case=case))))
+    if len(hits) > 1:
+        raise RuntimeError(f'chains {case}: {len(hits)} files match:\n   ' + '\n   '.join(hits))
+    return hits[0] if hits else None
 
 
-def fig12():
-    """Posterior contours (triangle plot of CONFIG['fig12']['params']) of one case, optionally
-    with a second case (e.g. the filtered Websky) overlaid in grey. Needs chains_<case>.npz."""
-    cfg = CONFIG['fig12']
-    C = CONFIG['colors']
-    LS = CONFIG['fits']['linestyles']
-    sets = []                                        # (chain, names, colour, ls, label)
-    fit = load_fit(cfg['case'])
-    for M, m in (fit or {}).items():
-        if m['chain'] is not None and m['params']:
-            sets.append((m['chain'], m['params'], C[M], LS.get(M, '-'), lab(M)))
-    if not sets:
-        warnings.warn(f"Fig 12: no chains_{cfg['case']}.npz (<M>_chain, <M>_params); skipped")
-        return
-    ov = cfg.get('overlay')
-    if ov:
-        fo = load_fit(ov['case'])
-        for M in ov['models']:
-            m = (fo or {}).get(M)
-            if m and m['chain'] is not None and m['params']:
-                sets.append((m['chain'], m['params'], ov['color'], LS.get(M, '-'),
-                             f"{ov['label']}, {lab(M)}"))
-    pars = cfg['params']
-    n = len(pars)
-    w = CONFIG['col_width']
-    fig, axes = plt.subplots(n, n, figsize=(w, w), squeeze=False,
-                             gridspec_kw={'hspace': 0.06, 'wspace': 0.06})
-    ranges = {}
-    for P in pars:                                   # common range over every set
-        vals = [ch[:, nm.index(P)] for ch, nm, *_ in sets if P in nm]
-        if vals:
-            ranges[P] = np.percentile(np.concatenate(vals), [0.5, 99.5])
-    handles = []
-    for chain, names, col, ls, label in sets:
-        handles.append(Line2D([], [], color=col, lw=1.3, ls=ls, label=label))
-        for i, Py in enumerate(pars):
-            for j, Px in enumerate(pars):
-                ax = axes[i, j]
-                if j > i or Px not in names or Py not in names:
-                    continue
-                x = chain[:, names.index(Px)]
-                if i == j:
-                    hst, e = np.histogram(x, bins=40, range=ranges[Px], density=True)
-                    ax.plot(0.5 * (e[1:] + e[:-1]), gaussian_filter(hst, 1.0), color=col, lw=1.2, ls=ls)
-                    continue
-                y = chain[:, names.index(Py)]
-                H, ex, ey = np.histogram2d(x, y, bins=40, range=[ranges[Px], ranges[Py]])
-                H = gaussian_filter(H, 1.2)
-                lv = _contour_levels(H)
-                X, Y = 0.5 * (ex[1:] + ex[:-1]), 0.5 * (ey[1:] + ey[:-1])
-                ax.contourf(X, Y, H.T, levels=[lv[0], lv[1], H.max() * 1.01], colors=[col, col],
-                            alpha=0.3)
-                ax.contour(X, Y, H.T, levels=lv, colors=[col], linewidths=0.9, linestyles=ls)
-    for i, Py in enumerate(pars):
-        for j, Px in enumerate(pars):
-            ax = axes[i, j]
-            if j > i:
-                ax.set_visible(False); continue
-            ax.set_xlim(*ranges[Px])
-            if i != j:
-                ax.set_ylim(*ranges[Py])
-            if i == n - 1:
-                ax.set_xlabel(cfg['tex'].get(Px, Px))
-            else:
-                ax.tick_params(labelbottom=False)
-            if j == 0 and i > 0:
-                ax.set_ylabel(cfg['tex'].get(Py, Py))
-            else:
-                ax.tick_params(labelleft=False)
-            if i == j:
-                ax.set_yticks([])
-    axes[0, n - 1].set_visible(True); axes[0, n - 1].axis('off')
-    axes[0, n - 1].legend(handles=handles, loc='upper right',
-                          title=cfg.get('title', cfg['case']))
-    save(fig, 'fig12_fit_posteriors')
+def load_chain(case, M):
+    """Posterior of model M for one case, from fitting_<case>_*.hdf5 (emcee backend):
+    {'samples' (n, npar), 'names', 'ranges' {p: prior}, 'summary' {p: (med, lo, hi)}, 'chi2', 'ndof',
+    'path'} or None. Burn-in and thinning from CONFIG['fits']; the column order of the chain is
+    CONFIG['fits']['chain_params'][M] and is checked against the medians stored in the file."""
+    key = (case, M)
+    if key in _CHAINS:
+        return _CHAINS[key]
+    _CHAINS[key] = None
+    path = _chain_path(case)
+    if path is None:
+        cfg = CONFIG['fits']
+        warnings.warn(f"chains {case}: no {cfg['chain_pattern'].format(case=case)} in "
+                      f"{cfg.get('chains_dir') or os.path.join(cfg['dir'], 'chains')}")
+        return None
+    import h5py                                       # only Figs 11-12 need it
+    cfg = CONFIG['fits']
+    with h5py.File(path, 'r') as f:
+        grp = cfg['chain_group'].format(model=M)
+        if grp not in f:
+            warnings.warn(f'chains {case}: no {grp} in {os.path.basename(path)}')
+            return None
+        raw = np.asarray(f[grp]['chain'])              # (steps, walkers, npar)
+        sgrp = cfg['summary_group'].format(model=M)
+        att = dict(f[sgrp].attrs) if sgrp in f else {}
+    if cfg['burn'] >= raw.shape[0]:
+        raise ValueError(f'chains {case} {M}: burn-in {cfg["burn"]} >= {raw.shape[0]} steps')
+    flat = raw[cfg['burn']::cfg['thin']].reshape(-1, raw.shape[-1])
+    names = list(cfg['chain_params'][M])
+    if len(names) != flat.shape[1]:
+        raise ValueError(f'chains {case} {M}: {flat.shape[1]} columns, chain_params gives {names}')
+    ranges, summary = {}, {}
+    for j, p in enumerate(names):
+        col = flat[:, j]
+        if f'{p}_lim' in att:
+            ranges[p] = tuple(float(v) for v in att[f'{p}_lim'])
+        if f'{p}_median' in att:                      # Franco's numbers (same as the .dat footer)
+            med = float(att[f'{p}_median'])
+            lo, hi = (abs(float(v)) for v in att[f'{p}_err'])
+            if abs(np.median(col) - med) > 0.1 * np.std(col):
+                warnings.warn(f'chains {case} {M}: column {j} median {np.median(col):.3g} != stored '
+                              f'{p}_median {med:.3g}; check chain_params order')
+        else:
+            q = np.percentile(col, [16, 50, 84])
+            med, lo, hi = q[1], q[1] - q[0], q[2] - q[1]
+        summary[p] = (med, lo, hi)
+    out = {'samples': flat, 'names': names, 'ranges': ranges, 'summary': summary, 'path': path,
+           'chi2': float(att['chi2_red'] * att['ndof']) if 'chi2_red' in att else np.nan,
+           'ndof': int(att['ndof']) if 'ndof' in att else None}
+    _CHAINS[key] = out
+    return out
 
 
-def _fig11_summary(cfg):
-    """Medians and 68% intervals of cfg['params'] for every case of cfg['summary'] and model.
-    String entries of cfg['summary'] are group headers (e.g. footprint); empty groups are dropped."""
-    C = CONFIG['colors']
-    items = []                                       # ('head', text) | ('row', label, case, fit)
+def _mcsamples(ch, label=''):
+    """getdist MCSamples with the prior ranges (boundary-corrected Gaussian kernels)."""
+    from getdist import MCSamples                     # only Figs 11-12 need it
+    import contextlib, io as _io
+    tex = CONFIG['fig11']['tex']
+    with contextlib.redirect_stdout(_io.StringIO()):  # getdist prints 'Removed no burn in'
+        return MCSamples(samples=ch['samples'], names=ch['names'],
+                         labels=[tex.get(p, p).strip('$') for p in ch['names']],
+                         ranges=ch['ranges'], label=label, ignore_rows=0,
+                         settings=dict(CONFIG['fits']['kde']))
+
+
+def density_1d(ch, p):
+    """x, P/P_max of the 1D marginal of p (getdist KDE, Gaussian kernel)."""
+    key = ('mcs', id(ch))
+    if key not in _CHAINS:
+        _CHAINS[key] = _mcsamples(ch)
+    d = _CHAINS[key].get1DDensity(p)
+    return np.asarray(d.x), np.asarray(d.P) / np.max(d.P)
+
+
+def posterior_flags(ch, p, xlim=None):
+    """Words for figure_stats.txt: one-sided (mass piled at a prior edge), prior-dominated, bimodal,
+    and the fraction of the posterior outside the plotted range."""
+    from scipy.signal import find_peaks
+    flags = []
+    x, P = density_1d(ch, p)
+    a, b = ch['ranges'].get(p, (x[0], x[-1]))
+    for edge, val in ((a, P[0]), (b, P[-1])):
+        if val > 0.3 and np.isclose(x[0] if edge == a else x[-1], edge, atol=0.02 * (b - a)):
+            flags.append(f'{p}: one-sided (P={val:.2f} P_max at the prior edge {edge:g})')
+    med, lo, hi = ch['summary'][p]
+    if lo + hi > CONFIG['fig11'].get('prior_frac', 0.8) * 0.68 * (b - a):
+        flags.append(f'{p}: prior-dominated')
+    pk, _ = find_peaks(np.r_[0, P, 0], prominence=0.15)
+    if len(pk) > 1:
+        flags.append(f'{p}: {len(pk)} modes at {", ".join(f"{x[k - 1]:.2f}" for k in pk)}')
+    if xlim is not None:
+        s = ch['samples'][:, ch['names'].index(p)]
+        out = np.mean((s < xlim[0]) | (s > xlim[1]))
+        if out > 0.01:
+            flags.append(f'{p}: {100 * out:.0f}% of the posterior outside the plotted range {xlim}')
+    return flags
+
+
+def _fig11_rows(cfg):
+    """[('head', text) | ('row', label, case, {M: chain or None}, dat_fit or None)], empty groups out."""
+    items = []
     for e in cfg['summary']:
         if isinstance(e, str):
             items.append(('head', e))
             continue
         case, label = e
-        fit = load_fit(case)
-        if fit and any(m.get('summary') for m in fit.values()):
-            items.append(('row', label, case, fit))
+        chains = {M: load_chain(case, M) for M in CONFIG['fits']['models']}
+        dat = load_fit(case)
+        if dat:                                      # same Delta-kappa / right-run check as Fig 10
+            try:
+                check_fit_data(case, run_of_case(case), dat)
+            except (FileNotFoundError, KeyError, ValueError) as e:
+                warnings.warn(f'Fig 11: data of {case} not checked ({e})')
+        if any(chains.values()) or (dat and any(m.get('summary') for m in dat.values())):
+            items.append(('row', label, case, chains, dat))
         else:
-            warnings.warn(f'Fig 11: no fit for {case}; row dropped')
-    items = [it for k, it in enumerate(items)        # drop headers with no rows below them
-             if it[0] == 'row' or (k + 1 < len(items) and items[k + 1][0] == 'row')]
+            warnings.warn(f'Fig 11: neither chains nor .dat for {case}; row dropped')
+    return [it for k, it in enumerate(items)
+            if it[0] == 'row' or (k + 1 < len(items) and items[k + 1][0] == 'row')]
+
+
+def fig11():
+    """Half-violins of the 1D posteriors of delta_c and r_s (HSW above the line, P13 below; Gaussian
+    KDE with boundary correction, each half normalised to its peak) with median and 68% interval,
+    for every case of CONFIG['fig11']['summary']. The x range is the prior, so prior-dominated
+    posteriors show as flat halves. A case without chains is drawn from its .dat summary only."""
+    cfg = CONFIG['fig11']
+    C = CONFIG['colors']
+    items = _fig11_rows(cfg)
     if not any(it[0] == 'row' for it in items):
-        warnings.warn('Fig 11: no fit summaries found; skipped')
+        warnings.warn('Fig 11: no fits found; skipped')
         return
     ys, y = [], 0.0
-    for it in items[::-1]:                           # bottom-up positions
+    for k in range(len(items) - 1, -1, -1):          # bottom-up; a header sits close to its rows
         ys.append(y)
-        y += 1.0 if it[0] == 'row' else 1.15
+        y += cfg['head_gap'] if (k > 0 and items[k - 1][0] == 'head') else 1.0
     ys = ys[::-1]
-    pars = cfg['params']
-    models = CONFIG['fits']['models']
-    prior = cfg.get('prior', {})
-    w = CONFIG['col_width']
-    fig, axes = plt.subplots(1, len(pars), figsize=(w, 0.36 * len(items) + 0.8), sharey=True,
-                             squeeze=False, gridspec_kw={'wspace': 0.08})
-    off = {M: 0.16 * (k - (len(models) - 1) / 2) for k, M in enumerate(models)}
+    pars, models = cfg['params'], CONFIG['fits']['models']
+    half, off = cfg['half_height'], cfg['marker_offset']
+    side = {models[0]: +1, models[-1]: -1}           # first model above the line
     mk = {'HSW': 'o', 'P13': 's'}
-    first = True
+    nrow = sum(it[0] == 'row' for it in items)
+    fig, axes = plt.subplots(1, len(pars), figsize=(CONFIG['col_width'], cfg['row_h'] * nrow + 0.9),
+                             sharey=True, squeeze=False, gridspec_kw={'wspace': 0.07})
     for ax, P in zip(axes[0], pars):
+        xl = cfg['xlim'][P]
         for it, yy in zip(items, ys):
             if it[0] == 'head':
-                if yy != ys[0]:
-                    ax.axhline(yy + 0.6, color='0.6', lw=0.5)
+                if yy != ys[0]:                      # separator between groups
+                    ax.axhline(yy + 0.5, color='0.55', lw=0.6)
                 continue
-            fit = it[3]
+            _, label, case, chains, dat = it
+            ax.axhline(yy, color='k', lw=0.4, alpha=0.3, zorder=1)
             for M in models:
-                sm = (fit.get(M) or {}).get('summary') or {}
+                sgn = side.get(M, +1)
+                ch = chains.get(M)
+                if ch is not None and P in ch['names']:
+                    x, dens = density_1d(ch, P)
+                    sel = (x >= xl[0]) & (x <= xl[1])
+                    ax.fill_between(x[sel], yy, yy + sgn * half * dens[sel], color=C[M], alpha=0.35,
+                                    lw=0, zorder=2)
+                    ax.plot(x[sel], yy + sgn * half * dens[sel], color=C[M], lw=0.9, zorder=3)
+                    sm = ch['summary']
+                else:
+                    sm = ((dat or {}).get(M) or {}).get('summary') or {}
                 if P not in sm:
                     continue
                 med, lo, hi = sm[P]
-                ax.errorbar(med, yy + off[M], xerr=[[lo], [hi]], fmt=mk.get(M, 'o'), color=C[M],
-                            ms=3.2, mfc=C[M] if M == 'HSW' else 'white', mew=0.8, elinewidth=0.9,
-                            capsize=1.6, label=lab(M) if first else None)
-            first = False
+                ax.errorbar(med, yy + sgn * off, xerr=[[lo], [hi]], fmt=mk.get(M, 'o'), color=C[M],
+                            mfc=C[M] if M == models[0] else 'white', ms=3.2, mew=0.9, elinewidth=0.9,
+                            capsize=1.6, zorder=4)
+        ax.set_xlim(*xl)
         ax.set_xlabel(cfg['tex'].get(P, P))
         ax.tick_params(axis='y', which='both', left=False, right=False)
-        if P in prior:
-            a, b = prior[P]
-            pad = 0.04 * (b - a)
-            ax.set_xlim(a - pad, b + pad)
-            for edge in (a, b):
-                ax.axvline(edge, color='0.75', lw=0.6, ls='-')
         if P == 'rs':
-            ax.axvline(1, color='0.5', lw=0.8, ls='--')
+            ax.axvline(1, color='0.5', lw=0.8, ls='--', zorder=0)
     axes[0, 0].set_yticks(ys)
     axes[0, 0].set_yticklabels([it[1] for it in items])
     for t, it in zip(axes[0, 0].get_yticklabels(), items):
         if it[0] == 'head':
             t.set_fontweight('bold')
-    axes[0, 0].set_ylim(min(ys) - 0.6, max(ys) + 0.6)
+    axes[0, 0].set_ylim(min(ys) - 0.55, max(ys) + 0.55)
     H = fig.get_size_inches()[1]
     fig.subplots_adjust(top=1 - 0.3 / H)
-    h, l = axes[0, 0].get_legend_handles_labels()
-    fig.legend(h, l, loc='lower center', bbox_to_anchor=(0.5, 1 - 0.3 / H), ncol=len(l))
-    frac = cfg.get('prior_frac', 0.8)
-    for it in items:
+    handles = [Line2D([], [], color=C[M], marker=mk.get(M, 'o'), mfc=C[M] if M == models[0] else 'white',
+                      ms=4, lw=1.0, mew=0.9) for M in models]
+    fig.legend(handles, [lab(M) for M in models], loc='lower center', ncol=len(models),
+               bbox_to_anchor=(0.5, 1 - 0.3 / H))
+    for it in items:                                  # numbers and warnings -> figure_stats.txt
         if it[0] != 'row':
             continue
-        for M, m in it[3].items():
-            sm = m.get('summary') or {}
-            flags = []
-            for k, v in sm.items():
-                if k in prior:
-                    a, b = prior[k]
-                    if v[1] + v[2] > frac * 0.68 * (b - a):
-                        flags.append(f'{k}:prior-dominated')
-                    if min(v[0] - v[1] - a, b - v[0] - v[2]) < 0.02 * (b - a):
-                        flags.append(f'{k}:68%-at-bound')
-            STATS_LINES.append(f"[Fig 11] {it[2]:<36s} {M:<4s} " + '  '.join(
-                f"{k} = {v[0]:.3g} -{v[1]:.2g} +{v[2]:.2g}" for k, v in sm.items())
-                + (f"   [{', '.join(flags)}]" if flags else ''))
+        _, label, case, chains, dat = it
+        for M in models:
+            ch = chains.get(M)
+            if ch is None:
+                sm = ((dat or {}).get(M) or {}).get('summary') or {}
+                STATS_LINES.append(f"[Fig 11] {case:<34s} {M:<4s} (no chain: .dat) " + '  '.join(
+                    f"{k} = {v[0]:.3g} -{v[1]:.2g} +{v[2]:.2g}" for k, v in sm.items() if k in pars))
+                continue
+            parts, flags = [], []
+            for P in pars:
+                med, lo, hi = ch['summary'][P]
+                s = ch['samples'][:, ch['names'].index(P)]
+                q = np.percentile(s, [2.5, 5, 95, 97.5])
+                parts.append(f"{P} = {med:.3g} -{lo:.2g} +{hi:.2g} [95%: {q[0]:.2f}, {q[3]:.2f}; "
+                             f"5%: {q[1]:.2f}, 95%: {q[2]:.2f}]")
+                flags += posterior_flags(ch, P, cfg['xlim'][P])
+            chi = f"  chi2 = {ch['chi2']:.1f}/{ch['ndof']}" if np.isfinite(ch['chi2']) else ''
+            STATS_LINES.append(f"[Fig 11] {case:<34s} {M:<4s} " + '  '.join(parts) + chi
+                               + (f"   [{'; '.join(flags)}]" if flags else ''))
     save(fig, 'fig11_fit_parameters')
+
+
+def _draw_2d(ax, mcs, px, py, color, ls, filled, lw):
+    """68/95% contours of one getdist MCSamples: filled (light 95% band, dark 68% core) or lines."""
+    d = mcs.get2DDensityGridData(px, py, num_plot_contours=2)
+    lv = sorted(d.contours)                          # [95%, 68%] density levels
+    if filled:
+        ax.contourf(d.x, d.y, d.P, levels=[lv[0], lv[1], d.P.max() * 1.01],
+                    colors=[to_rgba(color, 0.35), to_rgba(color, 0.85)], zorder=2)
+    ax.contour(d.x, d.y, d.P, levels=lv, colors=[color], linewidths=lw, linestyles=ls, zorder=3)
+
+
+def fig12():
+    """Posterior contours (68 and 95%) of delta_c and r_s for CONFIG['fig12']['case'] (filled, model
+    colour) with the Websky fits of CONFIG['fig12']['compare'] as lines. layout 'split': one triangle
+    per model, side by side (page width); 'single': every model in one triangle (column width), the
+    model given by the line style. Gaussian KDE with the prior as boundary (getdist)."""
+    cfg = CONFIG['fig12']
+    C = CONFIG['colors']
+    pars, models = cfg['params'], cfg['models']
+    data = {M: load_chain(cfg['case'], M) for M in models}
+    if not any(data.values()):
+        warnings.warn(f"Fig 12: no chains for {cfg['case']}; skipped")
+        return
+    comp = [(spec, {M: load_chain(spec['case'], M) for M in models}) for spec in cfg['compare']]
+    groups = [[M] for M in models] if cfg['layout'] == 'split' else [models]
+    n = len(pars)
+    W = CONFIG['page_width'] if len(groups) > 1 else CONFIG['col_width']
+    fig = plt.figure(figsize=(W, W / len(groups) * 0.98))
+    outer = fig.add_gridspec(1, len(groups), wspace=0.16)
+    lw = 1.0
+    sets_all = [ch for ch in data.values() if ch] + [ch for _, cc in comp for ch in cc.values() if ch]
+    rng = {}
+    for P in pars:                                   # common range: posterior bulk, inside the prior
+        lo = min(np.percentile(c['samples'][:, c['names'].index(P)], 0.3) for c in sets_all)
+        hi = max(np.percentile(c['samples'][:, c['names'].index(P)], 99.7) for c in sets_all)
+        pa = min(c['ranges'].get(P, (-np.inf, np.inf))[0] for c in sets_all)
+        pb = max(c['ranges'].get(P, (-np.inf, np.inf))[1] for c in sets_all)
+        pr = cfg.get('ranges', {}).get(P)
+        rng[P] = pr if pr else (max(lo - 0.04 * (hi - lo), pa), min(hi + 0.04 * (hi - lo), pb))
+    for g, ms in enumerate(groups):
+        sub = outer[g].subgridspec(n, n, hspace=0.05, wspace=0.05)
+        axes = [[fig.add_subplot(sub[i, j]) if j <= i else None for j in range(n)] for i in range(n)]
+        sets = []                                    # (mcsamples, colour, ls, filled, label)
+        for M in ms:
+            if data[M] is None:
+                continue
+            ls_m = '-' if len(ms) == 1 else CONFIG['fits']['linestyles'].get(M, '-')
+            sets.append((_mcsamples(data[M]), C[M], ls_m, True,
+                         f"{cfg['title']}" + (f' ({lab(M)})' if len(ms) == 1 else f', {lab(M)}')))
+            for spec, cc in comp:
+                if cc[M] is None:
+                    continue
+                ls_c = spec['ls'] if len(ms) == 1 else CONFIG['fits']['linestyles'].get(M, '-')
+                col = C.get(spec['color'], spec['color'])
+                sets.append((_mcsamples(cc[M]), col, ls_c, False,
+                             spec['label'] + ('' if len(ms) == 1 else f', {lab(M)}')))
+        for mcs, col, ls, filled, _ in sets[::-1]:   # data drawn last (on top)
+            for i, Py in enumerate(pars):
+                for j, Px in enumerate(pars[:i + 1]):
+                    ax = axes[i][j]
+                    if i == j:
+                        d = mcs.get1DDensity(Px)
+                        ax.plot(d.x, d.P / d.P.max(), color=col, ls=ls, lw=lw + (0.3 if filled else 0),
+                                zorder=3 if filled else 2)
+                    else:
+                        _draw_2d(ax, mcs, Px, Py, col, ls, filled, lw)
+        for i, Py in enumerate(pars):
+            for j, Px in enumerate(pars[:i + 1]):
+                ax = axes[i][j]
+                ax.set_xlim(*rng[Px])
+                if i == j:
+                    ax.set_ylim(0, 1.08)
+                    ax.set_yticks([])
+                    ax.tick_params(axis='y', which='both', left=False, right=False)
+                else:
+                    ax.set_ylim(*rng[Py])
+                if Px == 'rs' or (Py == 'rs' and i != j):
+                    (ax.axvline if Px == 'rs' else ax.axhline)(1, color='0.6', lw=0.6, ls=':', zorder=1)
+                if i == n - 1:
+                    ax.set_xlabel(cfg['tex'].get(Px, Px))
+                else:
+                    ax.tick_params(labelbottom=False)
+                if j == 0 and i > 0:
+                    ax.set_ylabel(cfg['tex'].get(Py, Py))
+                elif i != j or j > 0:
+                    ax.tick_params(labelleft=False)
+        lax = fig.add_subplot(sub[0, n - 1])
+        lax.axis('off')
+        handles = [Patch(fc=col, ec=col, alpha=0.85) if filled else Line2D([], [], color=col, ls=ls, lw=lw)
+                   for _, col, ls, filled, _ in sets]
+        lax.legend(handles, [s[4] for s in sets], loc='upper right', frameon=False,
+                   fontsize=CONFIG['font_size'] - 1, handlelength=1.8)
+        fig.align_ylabels([axes[i][0] for i in range(n)])
+    for M in models:
+        if data[M] is None:
+            continue
+        line = f"[Fig 12] {cfg['case']} {M}: " + '  '.join(
+            f"{P} = {data[M]['summary'][P][0]:.3g}" for P in pars)
+        for spec, cc in comp:
+            if cc[M] is not None:
+                line += f" | {spec['case']}: " + '  '.join(
+                    f"{P} = {cc[M]['summary'][P][0]:.3g}" for P in pars)
+        STATS_LINES.append(line)
+    save(fig, 'fig12_fit_posteriors')
+
+
+_WS_CASE = {'PLANCK-RAW': 'raw_PR4', 'PLANCK-WF': 'wfPR4_PR4', 'ACT': 'raw_ACT',
+            'PLANCK-in-ACT-WF': 'wfPR4_ACTPR4', 'ACT-WF': 'wfACT_ACTPR4',
+            'PLANCK': 'obsPR4_PR4', 'PLANCK-in-ACT': 'obsPR4_ACTPR4'}
+
+
+def run_of_case(case):
+    """Run a fit case refers to: CMB_<cat>_{PLANCK,ACT,PLANCK-in-ACT}, SIM_<cat>_Websky-as-<X>."""
+    kind, cat, rest = case.split('_', 2)
+    if kind == 'CMB':
+        return {'PLANCK': lambda: data_run(cat, 'PLANCK_PR4', ''),
+                'ACT': lambda: data_run(cat, 'ACT', 'covACTxPR4'),
+                'PLANCK-in-ACT': lambda: data_run(cat, 'PLANCK_PR4', 'covACTxPR4')}[rest]()
+    return websky_run(cat, _WS_CASE[rest.replace('Websky-as-', '')])
+
+
+def list_fits():
+    """Every .dat in the fits dir: date, models, which CONFIG case it serves, and whether its data
+    are Delta kappa or the raw profile (needs the case to be a fig10 panel or resolvable below)."""
+    cfg = CONFIG['fits']
+    cases = {p['case']: p for p in CONFIG['fig10']['panels']}
+    wanted = [e[0] for e in CONFIG['fig11']['summary'] if not isinstance(e, str)]
+    wanted += [CONFIG['fig12']['case']] + [c['case'] for c in CONFIG['fig12']['compare']]
+    files = sorted(glob.glob(os.path.join(cfg['dir'], '*.dat')))
+    print(f"fits dir: {cfg['dir']}  ({len(files)} .dat)")
+    used = set()
+    for case in dict.fromkeys(list(cases) + wanted):
+        hits = sorted(glob.glob(os.path.join(cfg['dir'], cfg['pattern'].format(case=case))))
+        used.update(hits)
+        if not hits:
+            print(f"  MISSING  {case}")
+            continue
+        for h in hits:
+            t = time.strftime('%Y-%m-%d %H:%M', time.localtime(os.path.getmtime(h)))
+            fit = _parse_fit_dat(h) or {}
+            print(f"  {t}  {case:<38s} <- {os.path.basename(h)}  models={sorted(fit)}")
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter('ignore')
+                    line = check_fit_data(case, run_of_case(case), fit)
+                print(f"           {line.split('] ', 1)[1] if line else 'no residual column: not checked'}")
+            except Exception as e:                    # run not available here, unknown case name
+                print(f"           data not checked ({type(e).__name__}: {e})")
+    for f in files:
+        if f not in used:
+            t = time.strftime('%Y-%m-%d %H:%M', time.localtime(os.path.getmtime(f)))
+            print(f"  UNUSED   {t}  {os.path.basename(f)}")
 
 
 FIGS = {1: fig1, 2: fig2, 3: fig3, 4: fig4, 5: fig5, 6: fig6, 7: fig7, 8: fig8, 9: fig9,
@@ -1435,12 +1658,16 @@ def main():
     ap.add_argument('--figs', type=int, nargs='*')
     ap.add_argument('--data_dir'); ap.add_argument('--websky_dir'); ap.add_argument('--out_dir')
     ap.add_argument('--fits_dir')
+    ap.add_argument('--list_fits', action='store_true', help='list fit files per case and exit')
     args = ap.parse_args()
     for k in ('data_dir', 'websky_dir', 'out_dir'):
         if getattr(args, k):
             CONFIG[k] = getattr(args, k)
     if args.fits_dir:
         CONFIG['fits']['dir'] = args.fits_dir
+    if args.list_fits:
+        list_fits()
+        return
     set_style()
     for n in (args.figs or CONFIG['figures']):
         print(f'[Fig {n}]')
