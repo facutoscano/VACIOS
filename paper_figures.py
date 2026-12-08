@@ -34,19 +34,18 @@ Colours are fixed across figures: data PR4 black, ACT vermillion, PR4 on the ACT
 blue; the Websky TEMPLATE (noiseless kappa + PR4 Wiener filter) is always bluish green, the
 PR4-like Websky map sky blue, the noiseless unfiltered Websky reddish purple.
 
-Fits (Figs 10-12): one .npz per case in CONFIG['fits']['dir'], named fit_<case>.npz
-(e.g. fit_WH_PR4.npz), with, for each model M in CONFIG['fits']['models'] ('HSW', 'P13'):
-    r            (n,)   r/R_v of the model curves (any grid; it is interpolated on the bins)
-    M_best       (n,)   best-fit (or posterior-median) convergence, in kappa units (NOT x1e3)
-    M_lo, M_hi   (n,)   optional: 16th and 84th percentiles of the model at each r
-    M_chain      (s,p)  optional: posterior samples (after burn-in), for Fig. 11
-    M_params     (p,)   optional: parameter names of the chain columns, e.g.
-                        ['delta_c', 'r_s', 'alpha', 'beta'] (HSW), ['delta_c', 'r_s', 'S'] (P13)
-  Example:
-    np.savez('fit_WH_PR4.npz', r=r, HSW_best=k, HSW_lo=lo, HSW_hi=hi,
-             HSW_chain=chain, HSW_params=np.array(['delta_c', 'r_s', 'alpha', 'beta']), ...)
-  Without the file, the panel shows the data only (and the S/N below). The chi^2 of each
-  fit is recomputed here with C^rand (Hartlap) on the 18 bins and written to figure_stats.txt.
+Fits (Figs 10-12): Franco's files in CONFIG['fits']['dir'] (Results/fitted_profiles), found
+with CONFIG['fits']['pattern'] (default 'fitprofile_CMB_{case}_*.dat', case e.g. 'WH_PLANCK'):
+    6 columns: r, fit_P13, fit_HSW (100 points, to draw the curves) | r_res, residual_P13,
+    residual_HSW (the 18 bins, padded with nan), residual = data - model in kappa units;
+    footer: '# P13' / '# HSW' blocks with '# name = median +/- -lo, hi' (16/84% - median),
+    '(fixed)' parameters and '# chi^2 = ...'.
+  The data the fit used are reconstructed as model(r_res) + residual and compared with the run
+  drawn in the panel: a WARNING is issued if they differ (the fit and the figure would not be
+  on the same voids/mask). The chi^2 of each fit is recomputed with C^rand (Hartlap) and the
+  number of free parameters, and written to figure_stats.txt next to the one in the file.
+  Without chains (M_chain), Fig. 11 shows the medians and 68% intervals of delta_c and r_s.
+  (An .npz with r, M_best[, M_lo, M_hi, M_chain, M_params] is also accepted.)
 
 A text file `figure_stats.txt` with the statistics of every curve drawn (chi^2 against
 zero, PTE, Gaussian-equivalent significance, chi^2 of data vs Websky, fits) is written next
@@ -187,25 +186,32 @@ CONFIG = {
 
     # ---- profile fits (Figs 10-12); file format in the module docstring -------------------
     'fits': {
-        'dir': '/home/ftoscano/Doctorado/Proyectos/WHVoidsCMB/Results/fits',
+        'dir': '/home/ftoscano/Doctorado/Proyectos/WHVoidsCMB/Results/fitted_profiles',
+        'pattern': 'fitprofile_CMB_{case}_*.dat',     # {case} from the panels below
         'models': ['HSW', 'P13'],
         'linestyles': {'HSW': '-', 'P13': '--'},
     },
     # panels: case (-> fit_<case>.npz) and data run: catalog/cmb/cov, or catalog/websky key
+    # The data run of each panel must be the one the fit used: checked against the residuals.
     'fig10': {'panels': [
-        {'case': 'WH_PR4',   'catalog': 'WH',   'cmb': 'PLANCK_PR4', 'cov': ''},
-        {'case': 'BOSS_PR4', 'catalog': 'BOSS', 'cmb': 'PLANCK_PR4', 'cov': ''},
+        {'case': 'WH_PLANCK',   'catalog': 'WH',   'cmb': 'PLANCK_PR4', 'cov': ''},
+        {'case': 'BOSS_PLANCK', 'catalog': 'BOSS', 'cmb': 'PLANCK_PR4', 'cov': ''},
     ], 'layout': 'horizontal', 'sharey': True},
     # contours: parameters shown (names as in M_params); each model is drawn on the pairs it has
     # overlay: a second case (e.g. the Websky template 'WS_WH') drawn in grey, only for the
     #          models listed, to compare data and LCDM in parameter space (None: off)
-    'fig11': {'case': 'WH_PR4', 'params': ['delta_c', 'r_s'],
+    # With chains: triangle plot of 'params' for 'case' (+ overlay in grey). Without chains
+    # (.dat files): medians and 68% intervals of 'params' for every case in 'summary'.
+    'fig11': {'case': 'WH_PLANCK', 'params': ['dc', 'rs'],
               'overlay': {'case': 'WS_WH', 'models': ['HSW'], 'color': '0.45', 'label': 'Websky'},
-              'tex': {'delta_c': r'$\delta_c$', 'r_s': r'$r_s/R_{\rm v}$', 'alpha': r'$\alpha$',
-                      'beta': r'$\beta$', 'S': r'$S$'}},
+              'summary': [('WH_PLANCK', r'WH $\times$ PR4'), ('BOSS_PLANCK', r'BOSS $\times$ PR4'),
+                          ('WH_ACT', r'WH $\times$ ACT'), ('BOSS_ACT', r'BOSS $\times$ ACT'),
+                          ('WS_WH', 'Websky (WH)')],
+              'tex': {'dc': r'$\delta_c$', 'rs': r'$r_s/R_{\rm v}$', 'a': r'$\alpha$',
+                      'b': r'$\beta$', 'S': r'$S$'}},
     'fig12': {'panels': [
-        {'case': 'WH_ACT',   'catalog': 'WH',   'cmb': 'ACT', 'cov': 'covACTxPR4'},
-        {'case': 'BOSS_ACT', 'catalog': 'BOSS', 'cmb': 'ACT', 'cov': 'covACTxPR4'},
+        {'case': 'WH_ACT',   'catalog': 'WH',   'cmb': 'ACT', 'cov': ''},
+        {'case': 'BOSS_ACT', 'catalog': 'BOSS', 'cmb': 'ACT', 'cov': ''},
         {'case': 'WS_WH',    'catalog': 'WH',   'websky': 'wfPR4_PR4'},
     ], 'layout': 'horizontal', 'sharey': False},
 }
@@ -1035,23 +1041,88 @@ def fig9():
 # =====================================================================================
 # Profile fits (Figs 10-12)
 # =====================================================================================
-def load_fit(case):
-    """Dict {model: {'r', 'best', 'lo', 'hi', 'chain', 'params'}} from fit_<case>.npz, or None."""
-    path = os.path.join(CONFIG['fits']['dir'], f'fit_{case}.npz')
-    if not os.path.exists(path):
-        warnings.warn(f'fit file not found, profile drawn without fits: {path}')
-        return None
-    f = np.load(path, allow_pickle=False)
+def _parse_fit_dat(path):
+    """Franco's fitprofile_*.dat -> {model: dict}. See the module docstring."""
+    d = np.genfromtxt(path, comments='#')
+    r, k_p13, k_hsw, r_res, res_p13, res_hsw = d.T[:6]
+    m = np.isfinite(r_res)
+    cols = {'P13': (k_p13, res_p13), 'HSW': (k_hsw, res_hsw)}
+    summ, cur = {}, None
+    with open(path) as f:
+        for line in f:
+            t = line.lstrip('#').strip()
+            if not line.startswith('#') or not t:
+                continue
+            if t in cols:
+                cur = t; summ[cur] = {'free': {}, 'fixed': {}, 'chi2': np.nan}
+            elif cur and t.startswith('chi^2'):
+                summ[cur]['chi2'] = float(t.split('=')[1])
+            elif cur and '=' in t:
+                name, val = [x.strip() for x in t.split('=', 1)]
+                if '(fixed)' in val:
+                    summ[cur]['fixed'][name] = float(val.split()[0])
+                else:
+                    med, err = val.split('+/-')
+                    lo, hi = [abs(float(x)) for x in err.replace(',', ' ').split()]
+                    summ[cur]['free'][name] = (float(med), lo, hi)
     out = {}
     for M in CONFIG['fits']['models']:
+        if M not in cols:
+            continue
+        k, res = cols[M]
+        sm = summ.get(M, {'free': {}, 'fixed': {}, 'chi2': np.nan})
+        out[M] = {'r': r, 'best': k, 'lo': None, 'hi': None, 'chain': None,
+                  'params': list(sm['free']), 'summary': sm['free'], 'chi2_file': sm['chi2'],
+                  'res_r': r_res[m], 'res': res[m]}
+    return out
+
+
+def load_fit(case):
+    """{model: {'r', 'best', 'lo', 'hi', 'chain', 'params', 'summary', ...}} or None."""
+    cfg = CONFIG['fits']
+    hits = sorted(glob.glob(os.path.join(cfg['dir'], cfg.get('pattern', 'fit_{case}.npz').format(case=case))))
+    if len(hits) > 1:
+        raise RuntimeError(f'fit {case}: {len(hits)} files match, make the pattern more specific:\n   '
+                           + '\n   '.join(hits))
+    if not hits:
+        npz = os.path.join(cfg['dir'], f'fit_{case}.npz')
+        if not os.path.exists(npz):
+            warnings.warn(f'fit {case}: no file in {cfg["dir"]}; profile drawn without fits')
+            return None
+        hits = [npz]
+    path = hits[0]
+    if path.endswith('.dat'):
+        return _parse_fit_dat(path) or None
+    f = np.load(path, allow_pickle=False)
+    out = {}
+    for M in cfg['models']:
         if f'{M}_best' not in f:
             continue
         out[M] = {'r': np.asarray(f['r'], float), 'best': np.asarray(f[f'{M}_best'], float),
                   'lo': np.asarray(f[f'{M}_lo'], float) if f'{M}_lo' in f else None,
                   'hi': np.asarray(f[f'{M}_hi'], float) if f'{M}_hi' in f else None,
                   'chain': np.asarray(f[f'{M}_chain'], float) if f'{M}_chain' in f else None,
-                  'params': [str(p) for p in f[f'{M}_params']] if f'{M}_params' in f else None}
+                  'params': [str(p) for p in f[f'{M}_params']] if f'{M}_params' in f else None,
+                  'summary': None, 'chi2_file': np.nan, 'res_r': None, 'res': None}
     return out or None
+
+
+def check_fit_data(case, run, fit, tol=0.3):
+    """Compare the data the fit used (model + residual at the bins) with the run of the panel."""
+    for M, m in fit.items():
+        if m.get('res') is None:
+            continue
+        if len(m['res_r']) != len(run.r) or not np.allclose(m['res_r'], run.r, atol=1e-3):
+            warnings.warn(f'fit {case}: residual bins differ from the run bins')
+            return
+        implied = np.interp(m['res_r'], m['r'], m['best']) + m['res']
+        dev = np.nanmax(np.abs(implied - run.net) / run.err_rand)
+        line = (f"[fit check] {case} {M}: max |data_fit - data_panel|/sigma = {dev:.2f} "
+                f"({run.tag}, N={run.n_voids})")
+        STATS_LINES.append(line)
+        if dev > tol:
+            warnings.warn(line + ' -> the fit was NOT done on the data of this panel')
+        return                                              # same data for every model
 
 
 def panel_run(p):
@@ -1099,6 +1170,7 @@ def _fit_figure(fignum, cfg, name):
         log_stats(fignum, f"{p['case']} data", run)
         if fit:
             any_fit = True
+            check_fit_data(p['case'], run, fit)
             for M, m in fit.items():
                 ls = CONFIG['fits']['linestyles'].get(M, '-')
                 if m['lo'] is not None and m['hi'] is not None:
@@ -1107,9 +1179,11 @@ def _fit_figure(fignum, cfg, name):
                 mb = model_on_bins(m, run.r)
                 npar = len(m['params']) if m['params'] else None
                 c2, dof, pte = chi2_model(run, mb, npar)
-                STATS_LINES.append(f"[Fig {fignum}] {p['case']:<10s} {M:<4s} fit: chi2 = {c2:.1f}/{dof} "
+                STATS_LINES.append(f"[Fig {fignum}] {p['case']:<11s} {M:<4s} fit: chi2 = {c2:.1f}/{dof} "
                                    f"(PTE = {pte:.2f}) with C^rand, Hartlap"
-                                   + ('' if npar else '  [npar unknown: dof = bins]'))
+                                   + ('' if npar else '  [npar unknown: dof = bins]')
+                                   + (f"  | file: chi2 = {m['chi2_file']:.3g}"
+                                      if np.isfinite(m.get('chi2_file', np.nan)) else ''))
                 with np.errstate(divide='ignore', invalid='ignore'):
                     axl.plot(run.r, (run.net - mb) / run.err(), marker='o' if M == 'HSW' else 's',
                              ls=ls, lw=0.7, ms=3, color=C[M], mfc='white' if M != 'HSW' else C[M], mew=0.8)
@@ -1167,8 +1241,8 @@ def fig11():
     for M, m in (fit or {}).items():
         if m['chain'] is not None and m['params']:
             sets.append((m['chain'], m['params'], C[M], LS.get(M, '-'), lab(M)))
-    if not sets:
-        warnings.warn('Fig 11: no chains (M_chain + M_params) in the fit file; skipped')
+    if not sets:                                     # Franco's .dat files: no chains
+        _fig11_summary(cfg)
         return
     ov = cfg.get('overlay')
     if ov:
@@ -1231,6 +1305,56 @@ def fig11():
     axes[0, n - 1].legend(handles=handles, loc='upper right',
                           title=cfg['case'].replace('_', r' $\times$ '))
     save(fig, 'fig11_fit_contours')
+
+
+def _fig11_summary(cfg):
+    """Medians and 68% intervals of cfg['params'] for every case of cfg['summary'] and model."""
+    C = CONFIG['colors']
+    rows = []                                        # (label, fit)
+    for case, label in cfg['summary']:
+        fit = load_fit(case)
+        if fit and any(m.get('summary') for m in fit.values()):
+            rows.append((label, fit))
+    if not rows:
+        warnings.warn('Fig 11: no fit summaries found; skipped')
+        return
+    pars = cfg['params']
+    models = CONFIG['fits']['models']
+    w = CONFIG['col_width']
+    fig, axes = plt.subplots(1, len(pars), figsize=(w, 0.42 * len(rows) + 0.9), sharey=True,
+                             squeeze=False, gridspec_kw={'wspace': 0.08})
+    y0 = np.arange(len(rows))[::-1]
+    off = {M: 0.14 * (k - (len(models) - 1) / 2) for k, M in enumerate(models)}
+    mk = {'HSW': 'o', 'P13': 's'}
+    for ax, P in zip(axes[0], pars):
+        for (label, fit), y in zip(rows, y0):
+            for M in models:
+                sm = (fit.get(M) or {}).get('summary') or {}
+                if P not in sm:
+                    continue
+                med, lo, hi = sm[P]
+                ax.errorbar(med, y + off[M], xerr=[[lo], [hi]], fmt=mk.get(M, 'o'), color=C[M], ms=3.5,
+                            mfc=C[M] if M == 'HSW' else 'white', mew=0.8, elinewidth=0.9, capsize=1.8,
+                            label=lab(M) if y == y0[0] else None)
+        ax.set_xlabel(cfg['tex'].get(P, P))
+        ax.tick_params(axis='y', which='minor', left=False, right=False)
+        if P == 'dc':
+            ax.axvline(0, color='k', lw=0.5, ls=':')
+        if P == 'rs':
+            ax.axvline(1, color='0.5', lw=0.8, ls='--')
+    axes[0, 0].set_yticks(y0)
+    axes[0, 0].set_yticklabels([lb for lb, _ in rows])
+    axes[0, 0].set_ylim(y0.min() - 0.6, y0.max() + 0.6)
+    H = fig.get_size_inches()[1]
+    fig.subplots_adjust(top=1 - 0.3 / H)
+    h, l = axes[0, 0].get_legend_handles_labels()
+    fig.legend(h, l, loc='lower center', bbox_to_anchor=(0.5, 1 - 0.3 / H), ncol=len(l))
+    for (label, fit) in rows:
+        for M, m in fit.items():
+            sm = m.get('summary') or {}
+            STATS_LINES.append(f"[Fig 11] {label:<22s} {M:<4s} " + '  '.join(
+                f"{k} = {v[0]:.3g} -{v[1]:.2g} +{v[2]:.2g}" for k, v in sm.items()))
+    save(fig, 'fig11_fit_parameters')
 
 
 FIGS = {1: fig1, 2: fig2, 3: fig3, 4: fig4, 5: fig5, 6: fig6, 7: fig7, 8: fig8, 9: fig9,
