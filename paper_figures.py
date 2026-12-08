@@ -239,9 +239,9 @@ CONFIG = {
     'fig12': {'case': 'CMB_WH_PLANCK', 'title': r'WH $\times$ PR4', 'params': ['dc', 'rs'],
               'models': ['HSW', 'P13'], 'layout': 'single',
               'compare': [{'case': 'SIM_WH_Websky-as-PLANCK-WF', 'label': 'Websky, filtered',
-                           'color': 'k', 'ls': '-'},
+                           'color': 'k', 'ls': '-'}],
                           #{'case': 'SIM_WH_Websky-as-PLANCK-RAW', 'label': 'Websky, unfiltered',
-                          # 'color': '0.5', 'ls': '--'}],
+                          #2 'color': '0.5', 'ls': '--'}],
               'ranges': {},                   # e.g. {'dc': (-0.9, 0.0)}; empty: posterior bulk
               'tex': {'dc': r'$\delta_c$', 'rs': r'$r_s/R_{\rm v}$'}},
 }
