@@ -187,7 +187,7 @@ CONFIG = {
     # ---- profile fits (Figs 10-12); file format in the module docstring -------------------
     'fits': {
         'dir': '/home/ftoscano/Doctorado/Proyectos/WHVoidsCMB/Results/fitted_profiles',
-        'pattern': 'fitprofile_{case}_*.dat',     # {case} from the panels below
+        'pattern': 'fitprofile_{case}_z*.dat',        # {case} from the panels below
         'models': ['HSW', 'P13'],
         'linestyles': {'HSW': '-', 'P13': '--'},
     },
@@ -201,18 +201,26 @@ CONFIG = {
     # overlay: a second case (e.g. the Websky template 'WS_WH') drawn in grey, only for the
     #          models listed, to compare data and LCDM in parameter space (None: off)
     # With chains: triangle plot of 'params' for 'case' (+ overlay in grey). Without chains
-    # (.dat files): medians and 68% intervals of 'params' for every case in 'summary'.
+    # (Franco's .dat files): medians and 68% intervals of 'params' for every case in 'summary'.
+    # Websky files of Franco: '-as-PLANCK' = PR4-like (obsPR4, noise + WF), '-as-PLANCK-RAW' =
+    # noiseless unfiltered (raw_PR4); the template (wfPR4) is not fitted yet.
     'fig11': {'case': 'CMB_WH_PLANCK', 'params': ['dc', 'rs'],
-              'overlay': {'case': 'WS_WH', 'models': ['HSW'], 'color': '0.45', 'label': 'Websky'},
-              'summary': [('CMB_WH_PLANCK', r'WH $\times$ PR4'), ('CMB_BOSS_PLANCK', r'BOSS $\times$ PR4'),
-                          ('CMB_WH_ACT', r'WH $\times$ ACT'), ('CMB_BOSS_ACT', r'BOSS $\times$ ACT'),
-                          ('SIM_WH_Websky', 'Websky (WH)')],
+              'overlay': {'case': 'SIM_WH_Websky-as-PLANCK', 'models': ['HSW'], 'color': '0.45',
+                          'label': 'Websky'},
+              'summary': [('CMB_WH_PLANCK', r'WH $\times$ PR4'),
+                          ('CMB_BOSS_PLANCK', r'BOSS $\times$ PR4'),
+                          ('SIM_WH_Websky-as-PLANCK', 'Websky, PR4-like'),
+                          ('SIM_WH_Websky-as-PLANCK-RAW', 'Websky, noiseless'),
+                          ('CMB_WH_ACT', r'WH $\times$ ACT'),
+                          ('CMB_BOSS_ACT', r'BOSS $\times$ ACT')],
               'tex': {'dc': r'$\delta_c$', 'rs': r'$r_s/R_{\rm v}$', 'a': r'$\alpha$',
                       'b': r'$\beta$', 'S': r'$S$'}},
+    # NB: Franco's BOSS_ACT fit is on the ACT mask alone (27 voids, cov ''), not on the ACT x PR4
+    #     coverage of Fig. 3 and Table I (20 voids). Check WH_ACT the same way (warning).
     'fig12': {'panels': [
-        {'case': 'WH_ACT',   'catalog': 'WH',   'cmb': 'ACT', 'cov': ''},
-        {'case': 'BOSS_ACT', 'catalog': 'BOSS', 'cmb': 'ACT', 'cov': ''},
-        {'case': 'WS_WH',    'catalog': 'WH',   'websky': 'wfPR4_PR4'},
+        {'case': 'SIM_WH_Websky-as-PLANCK-RAW', 'catalog': 'WH', 'websky': 'raw_PR4'},
+        {'case': 'SIM_WH_Websky-as-PLANCK',     'catalog': 'WH', 'websky': 'obsPR4_PR4'},
+        {'case': 'CMB_WH_ACT',                  'catalog': 'WH', 'cmb': 'ACT', 'cov': ''},
     ], 'layout': 'horizontal', 'sharey': False},
 }
 
@@ -1117,11 +1125,17 @@ def check_fit_data(case, run, fit, tol=0.3):
             return
         implied = np.interp(m['res_r'], m['r'], m['best']) + m['res']
         dev = np.nanmax(np.abs(implied - run.net) / run.err_rand)
+        dev_p = np.nanmax(np.abs(implied - np.asarray(run.res['profile'])) / run.err_rand)
         line = (f"[fit check] {case} {M}: max |data_fit - data_panel|/sigma = {dev:.2f} "
                 f"({run.tag}, N={run.n_voids})")
+        bad = False
+        if dev_p < 0.05 < dev:                    # matches the raw profile, not the net one
+            line += ' -> fitted on the profile WITHOUT subtracting <kappa_rand>'; bad = True
+        elif dev > tol:
+            line += ' -> the fit was NOT done on the data of this panel'; bad = True
         STATS_LINES.append(line)
-        if dev > tol:
-            warnings.warn(line + ' -> the fit was NOT done on the data of this panel')
+        if bad:
+            warnings.warn(line)
         return                                              # same data for every model
 
 
@@ -1134,7 +1148,9 @@ def panel_run(p):
 
 def panel_label(p, run):
     if 'websky' in p:
-        return f"Websky ({lab(p['catalog'])}, $N={run.n_voids}$)"
+        kind = {'raw_PR4': 'noiseless', 'obsPR4_PR4': 'PR4-like', 'wfPR4_PR4': 'template'}.get(
+            p['websky'], p['websky'])
+        return f"Websky {kind} ({lab(p['catalog'])}, $N={run.n_voids}$)"
     return nlab(f"{lab(p['catalog'])} $\\times$ {lab(p['cmb'])}", run)
 
 
