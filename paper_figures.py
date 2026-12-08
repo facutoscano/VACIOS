@@ -210,7 +210,8 @@ CONFIG = {
     'fig10': {'panels': [
         {'case': 'CMB_WH_PLANCK',   'catalog': 'WH',   'cmb': 'PLANCK_PR4', 'cov': ''},
         {'case': 'CMB_BOSS_PLANCK', 'catalog': 'BOSS', 'cmb': 'PLANCK_PR4', 'cov': ''},
-    ], 'layout': 'horizontal', 'sharey': True},
+    ], 'layout': 'horizontal', 'sharey': True,
+        'data_zorder': 1.5},          # < 2: the fitted curves (zorder 2-3) are drawn over the data
     # Fig 11: half-violins (1D posteriors) + median and 68% of delta_c and r_s, one row per case.
     # A plain string starts a group (bold header + separator); tuples are (case, label).
     'fig11': {'params': ['dc', 'rs'],
@@ -233,16 +234,19 @@ CONFIG = {
               'tex': {'dc': r'$\delta_c$', 'rs': r'$r_s/R_{\rm v}$', 'a': r'$\alpha$',
                       'b': r'$\beta$', 'S': r'$S$'}},
     # Fig 12: 68/95% contours of the data (filled) and the Websky fits (lines) on the same voids'
-    # footprint. Websky in black/grey, NOT the template green of Figs 7-9: green and the olive of
+    # footprint. Websky in grey, NOT the template green of Figs 7-9: green and the olive of
     # HSW are hard to tell apart (Delta E 12.7, normal vision). layout: 'split' (one triangle per
     # model, page width) or 'single' (all models in one triangle, column width).
     'fig12': {'case': 'CMB_WH_PLANCK', 'title': r'WH $\times$ PR4', 'params': ['dc', 'rs'],
               'models': ['HSW', 'P13'], 'layout': 'single',
               'compare': [{'case': 'SIM_WH_Websky-as-PLANCK-WF', 'label': 'Websky, filtered',
-                           'color': 'k', 'ls': '-'}],
+                           'color': '0.55', 'ls': '-'}],
                           #{'case': 'SIM_WH_Websky-as-PLANCK-RAW', 'label': 'Websky, unfiltered',
                           #2 'color': '0.5', 'ls': '--'}],
               'ranges': {},                   # e.g. {'dc': (-0.9, 0.0)}; empty: posterior bulk
+              # joint (delta_c, r_s) comparison data vs each 'compare' case -> figure_stats.txt:
+              # correlation coefficient and parameter-shift probability (independent samples)
+              'joint_shift': {'n_pairs': 40000, 'n_eval': 8000, 'seed': 1},
               'tex': {'dc': r'$\delta_c$', 'rs': r'$r_s/R_{\rm v}$'}},
 }
 
@@ -1241,7 +1245,7 @@ def _fit_figure(fignum, cfg, name):
         else:
             frame_lower(axl, 'snr', run.max_Rvoid)
             draw_snr(axl, run, 'k')
-        draw_points(ax, run, 'k', 'o', 'Data', zorder=6)
+        draw_points(ax, run, 'k', 'o', 'Data', zorder=cfg.get('data_zorder', 6))
         ax.set_ylabel(K_LABEL)
         corner_text(ax, panel_label(p, run), 'lower right')
         headroom(ax, bottom=0.20)
@@ -1506,6 +1510,25 @@ def _draw_2d(ax, mcs, px, py, color, ls, filled, lw):
     ax.contour(d.x, d.y, d.P, levels=lv, colors=[color], linewidths=lw, linestyles=ls, zorder=3)
 
 
+def param_shift(a, b, pars, n_pairs=40000, n_eval=8000, seed=1):
+    """Joint parameter-shift test of two INDEPENDENT posteriors a and b (e.g. data and Websky):
+    the samples of Delta = theta_a - theta_b (random pairs) are smoothed with a Gaussian KDE and
+    P = Pr[p(Delta) > p(0)] is the probability mass more likely than no shift; n_sigma =
+    sqrt(2) erfinv(P) (two-sided Gaussian equivalent). Depends on the priors where a posterior is
+    truncated by them (e.g. r_s of HSW at 2.5)."""
+    from scipy.stats import gaussian_kde
+    from scipy.special import erfinv
+    rng = np.random.default_rng(seed)
+    ia = [a['names'].index(p) for p in pars]
+    ib = [b['names'].index(p) for p in pars]
+    D = (a['samples'][rng.integers(len(a['samples']), size=n_pairs)][:, ia]
+         - b['samples'][rng.integers(len(b['samples']), size=n_pairs)][:, ib])
+    k = gaussian_kde(D.T)
+    sub = D[rng.integers(n_pairs, size=n_eval)]
+    P = float(np.mean(k(sub.T) > k(np.zeros((len(pars), 1)))[0]))
+    return P, float(np.sqrt(2) * erfinv(min(P, 1 - 1e-12)))
+
+
 def fig12():
     """Posterior contours (68 and 95%) of delta_c and r_s for CONFIG['fig12']['case'] (filled, model
     colour) with the Websky fits of CONFIG['fig12']['compare'] as lines. layout 'split': one triangle
@@ -1588,15 +1611,23 @@ def fig12():
         lax.legend(handles, [s[4] for s in sets], loc='upper right', frameon=False,
                    fontsize=CONFIG['font_size'] - 1, handlelength=1.8)
         fig.align_ylabels([axes[i][0] for i in range(n)])
+    js = cfg.get('joint_shift')
     for M in models:
         if data[M] is None:
             continue
+        def rho(c):
+            s = c['samples'][:, [c['names'].index(P) for P in pars]]
+            return np.corrcoef(s.T)[0, 1] if len(pars) == 2 else np.nan
         line = f"[Fig 12] {cfg['case']} {M}: " + '  '.join(
-            f"{P} = {data[M]['summary'][P][0]:.3g}" for P in pars)
+            f"{P} = {data[M]['summary'][P][0]:.3g}" for P in pars) + f"  corr = {rho(data[M]):+.2f}"
         for spec, cc in comp:
-            if cc[M] is not None:
-                line += f" | {spec['case']}: " + '  '.join(
-                    f"{P} = {cc[M]['summary'][P][0]:.3g}" for P in pars)
+            if cc[M] is None:
+                continue
+            line += (f" | {spec['case']}: " + '  '.join(f"{P} = {cc[M]['summary'][P][0]:.3g}" for P in pars)
+                     + f"  corr = {rho(cc[M]):+.2f}")
+            if js:
+                Pj, ns = param_shift(data[M], cc[M], pars, **js)
+                line += f"  joint shift data - this: P = {Pj:.3f} ({ns:.2f} sigma)"
         STATS_LINES.append(line)
     save(fig, 'fig12_fit_posteriors')
 
