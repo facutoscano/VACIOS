@@ -187,26 +187,26 @@ CONFIG = {
     # ---- profile fits (Figs 10-12); file format in the module docstring -------------------
     'fits': {
         'dir': '/home/ftoscano/Doctorado/Proyectos/WHVoidsCMB/Results/fitted_profiles',
-        'pattern': 'fitprofile_CMB_{case}_*.dat',     # {case} from the panels below
+        'pattern': 'fitprofile_{case}_*.dat',     # {case} from the panels below
         'models': ['HSW', 'P13'],
         'linestyles': {'HSW': '-', 'P13': '--'},
     },
     # panels: case (-> fit_<case>.npz) and data run: catalog/cmb/cov, or catalog/websky key
     # The data run of each panel must be the one the fit used: checked against the residuals.
     'fig10': {'panels': [
-        {'case': 'WH_PLANCK',   'catalog': 'WH',   'cmb': 'PLANCK_PR4', 'cov': ''},
-        {'case': 'BOSS_PLANCK', 'catalog': 'BOSS', 'cmb': 'PLANCK_PR4', 'cov': ''},
+        {'case': 'CMB_WH_PLANCK',   'catalog': 'WH',   'cmb': 'PLANCK_PR4', 'cov': ''},
+        {'case': 'CMB_BOSS_PLANCK', 'catalog': 'BOSS', 'cmb': 'PLANCK_PR4', 'cov': ''},
     ], 'layout': 'horizontal', 'sharey': True},
     # contours: parameters shown (names as in M_params); each model is drawn on the pairs it has
     # overlay: a second case (e.g. the Websky template 'WS_WH') drawn in grey, only for the
     #          models listed, to compare data and LCDM in parameter space (None: off)
     # With chains: triangle plot of 'params' for 'case' (+ overlay in grey). Without chains
     # (.dat files): medians and 68% intervals of 'params' for every case in 'summary'.
-    'fig11': {'case': 'WH_PLANCK', 'params': ['dc', 'rs'],
+    'fig11': {'case': 'CMB_WH_PLANCK', 'params': ['dc', 'rs'],
               'overlay': {'case': 'WS_WH', 'models': ['HSW'], 'color': '0.45', 'label': 'Websky'},
-              'summary': [('WH_PLANCK', r'WH $\times$ PR4'), ('BOSS_PLANCK', r'BOSS $\times$ PR4'),
-                          ('WH_ACT', r'WH $\times$ ACT'), ('BOSS_ACT', r'BOSS $\times$ ACT'),
-                          ('WS_WH', 'Websky (WH)')],
+              'summary': [('CMB_WH_PLANCK', r'WH $\times$ PR4'), ('CMB_BOSS_PLANCK', r'BOSS $\times$ PR4'),
+                          ('CMB_WH_ACT', r'WH $\times$ ACT'), ('CMB_BOSS_ACT', r'BOSS $\times$ ACT'),
+                          ('SIM_WH_Websky', 'Websky (WH)')],
               'tex': {'dc': r'$\delta_c$', 'rs': r'$r_s/R_{\rm v}$', 'a': r'$\alpha$',
                       'b': r'$\beta$', 'S': r'$S$'}},
     'fig12': {'panels': [
