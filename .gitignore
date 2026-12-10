@@ -3,7 +3,7 @@ vacios_config.py
 
 # data and outputs
 data/
-Results/
+Results*/
 *.pkl
 *.fits
 *.hdf5
