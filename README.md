@@ -191,11 +191,7 @@ paper figures, `figure_stats.txt` and the detection table go to `<results_folder
 
 ## Citation
 
-If you use VACIOS, please cite the paper (Toscano et al., in preparation) and the archived
-version of the code ([Zenodo DOI]).
-
-The orientation-resolved tSZ analysis of the clusters in the void walls is developed in
-[oriented_tSZ](https://github.com/facutoscano/oriented_tSZ).
+If you use VACIOS, please cite the paper (Toscano et al., in preparation).
 
 
 ## License
