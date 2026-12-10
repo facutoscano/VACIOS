@@ -1,4 +1,9 @@
-##### Function module for the CMB lensing voids profiles #####
+"""
+Core functions of VACIOS: angular sizes, Wiener filtering of the lensing maps, masks and
+survey footprints, coverage of each void by the map, random positions matched to the void
+sample, the stacked convergence profile (on HEALPix pixels or on gnomonic stamps), background
+subtraction, covariances, chi^2 statistics and the diagnostic figures of a run.
+"""
 
 #%% Imports
 import os

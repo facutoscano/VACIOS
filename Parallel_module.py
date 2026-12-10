@@ -1,5 +1,8 @@
-##### Stacking module for the CMB lensing voids profiles (multi-core) #####
-# ---------------------------------------------------------------------
+"""
+Parallel stacking of the convergence around voids, random positions and rotated catalogues,
+and the jackknife over the void sample. Workers share the map through fork; profiles are
+cached on disk so that a run can be extended (e.g. more randoms) without repeating work.
+"""
 
 #%% Imports
 import os
@@ -18,12 +21,12 @@ import thread_control as tc
 
 CACHE_VERSION = 'v2'
 
-_SIGNAMES = {-9: 'SIGKILL (¿OOM killer?)', -11: 'SIGSEGV (segfault)', -6: 'SIGABRT', -7: 'SIGBUS',
-             -15: 'SIGTERM (terminado por el pool tras la falla)', 0: 'salida normal (¿falló el initializer?)'}
+_SIGNAMES = {-9: 'SIGKILL (out of memory?)', -11: 'SIGSEGV (segfault)', -6: 'SIGABRT', -7: 'SIGBUS',
+             -15: 'SIGTERM (stopped by the pool after the failure)', 0: 'normal exit (initializer failed?)'}
 
 
 def _mem_gb():
-    """(RSS de este proceso, memoria disponible en la máquina) en GB."""
+    """(memory used by this process, memory available on the machine) in GB."""
     out = []
     for path, key in (('/proc/self/status', 'VmRSS:'), ('/proc/meminfo', 'MemAvailable:')):
         try:
@@ -37,18 +40,12 @@ def _mem_gb():
 @contextlib.contextmanager
 def worker_pool(n_workers, threads_per_worker=1, label=''):
     """
-    ProcessPoolExecutor (fork) que FALLA en vez de colgarse si un worker muere.
-
-    Python <= 3.10: si un worker muere mientras la cola de tareas se está escribiendo, el
-    pool queda 'broken' y shutdown() espera para siempre al hilo que alimenta esa cola
-    (bug de CPython, corregido en 3.11+). Es exactamente el cuelgue de la corrida
-    noiseACT_ACT (18 h en terminate_broken -> join_thread). cancel_join_thread() evita esa
-    espera; en el camino normal no cambia nada (las tareas ya se consumieron).
-    Además se informa con qué código murió cada worker (OOM, segfault, ...).
+    Process pool (fork) that raises an error, instead of hanging, if a worker dies
+    (works around a CPython <= 3.10 deadlock), and reports how each worker died.
     """
     rss, avail = _mem_gb()
-    print(f'[pool]{label} {n_workers} workers x {threads_per_worker} hilo(s) | RSS del principal '
-          f'{rss:.1f} GB | memoria disponible {avail:.0f} GB')
+    print(f'[pool]{label} {n_workers} workers x {threads_per_worker} thread(s) | main process '
+          f'{rss:.1f} GB | available memory {avail:.0f} GB')
     ex = ProcessPoolExecutor(max_workers=n_workers, mp_context=mp.get_context('fork'),
                              initializer=tc.worker_init, initargs=(threads_per_worker,))
     cq = getattr(ex, '_call_queue', None)
@@ -68,14 +65,13 @@ def worker_pool(n_workers, threads_per_worker=1, label=''):
             desc = ', '.join(f"{n} x {_SIGNAMES.get(c, f'exitcode {c}')}" for c, n in codes.items())
             rss, avail = _mem_gb()
             raise RuntimeError(
-                f'[pool]{label} murieron workers tras {time.time() - t0:.0f} s: {desc}. Memoria disponible '
-                f'ahora {avail:.0f} GB. Si hay SIGSEGV, el traceback del worker está en el stderr de la '
-                f'terminal (faulthandler); si hay SIGKILL sin que nadie lo matara, es memoria: '
-                f'bajar n_workers.') from e
+                f'[pool]{label} workers died after {time.time() - t0:.0f} s: {desc}. Available memory '
+                f'now {avail:.0f} GB. For SIGSEGV the worker traceback is in the terminal stderr; '
+                f'an unexplained SIGKILL usually means memory: reduce n_workers.') from e
         raise
     else:
         ex.shutdown(wait=True)
-        print(f'[pool]{label} terminado en {time.time() - t0:.0f} s')
+        print(f'[pool]{label} finished in {time.time() - t0:.0f} s')
 
 #%% Worker globals (inherited through fork)
 _W = {}

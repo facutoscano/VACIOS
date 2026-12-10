@@ -1,18 +1,15 @@
-# Archivos de resultados y datos
-*.pdf
-*.dat
-*.txt
+# personal settings
+vacios_config.py
+
+# data and outputs
+data/
+Results/
+*.pkl
+*.fits
+*.hdf5
 *.npz
 
-# Caché de Python y Jupyter
+# Python
 __pycache__/
 *.pyc
 .ipynb_checkpoints/
-.DS_Store
-
-# Carpetas
-Results/
-New_Results/
-Results_old/
-*.zip
-Results*/

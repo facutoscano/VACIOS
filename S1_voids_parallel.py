@@ -1,3 +1,13 @@
+"""
+Stacking step of the pipeline for one void catalogue and one or several lensing maps.
+
+For each map: the void sample is selected (redshift, radius, optional density contrast) and
+cut to the voids covered by the map mask (or by the common mask of a group of maps); the
+multi-seed catalogues are merged; the convergence is stacked around the voids, around random
+positions with the same redshifts, radii and footprint, and around rotated catalogues; the
+net profile, its covariances and the chi^2 statistics are computed and saved, with the figures,
+in one folder per run whose name records the catalogue, map, selection and options.
+"""
 #%% Imports
 import os
 import json

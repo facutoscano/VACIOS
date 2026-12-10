@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
 """
-count_voids.py -- number of WH / BOSS voids at each selection step, before and after the
-CMB-map coverage cut. Uses the SAME functions as S1_voids_parallel (run it from the repo).
+Number of WH and BOSS voids at each selection step, before and after the coverage cut of
+the CMB lensing maps, computed with the same functions as the pipeline.
 
 Steps reported per catalogue:
   per seed      : mean N after z, R_v, completeness > 1.9 (and delta_23 if set), no coverage
   merged        : DBSCAN merge of the 100 seeds, no coverage cut
   coverage A    : merged catalogue, then coverage cut          (merge -> cut)
-  coverage B    : coverage cut on every seed, then merge       (cut -> merge; what S1 does)
+  coverage B    : coverage cut on every seed, then merge       (cut -> merge; as in the pipeline)
 for the coverage regions in REGIONS (intersection of the listed masks).
 """
 import numpy as np
 import S1_voids_parallel as s1
+import settings
 
 CONFIG = {
-    'data_folder': '/home/ftoscano/Doctorado/Data/',
+    'data_folder': settings.PATHS['data_folder'],
     'catalogs': ['WH', 'BOSS'],
     'zmin': 0.1, 'zmax': 0.5, 'rmin': 35.0, 'rmax': 70.0, 'delta_value': None,
     'N_seeds': 100, 'seed_mode': 'merge', 'merge_eps_mpch': 8.0, 'merge_min_frac': 0.4,
@@ -49,7 +50,7 @@ def main():
             a = len(s1._coverage_cut(pre['merged'], cov, cfg['max_Rvoid'], min_cov))
             b = len(s1.load_void_samples(cfg, cat, cov)['merged'])
             rows.append((catname, f'{name}: merge -> cut (A)', a))
-            rows.append((catname, f'{name}: cut -> merge (B, S1)', b))
+            rows.append((catname, f'{name}: cut -> merge (B, pipeline)', b))
     print('\n' + '-' * 62)
     print(f"{'catalogue':<8s} {'step':<40s} {'N':>10s}")
     for c, step, n in rows:

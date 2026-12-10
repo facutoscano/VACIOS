@@ -1,14 +1,13 @@
 """
-make_wiener_PR4.py
-==================
-Empirical PR4 noise spectrum for the Wiener filter:
-    N_L = C_L^{data} - C_L^{kk, fid}
-with C_L^{data} the pseudo-C_L of the PR4 MV convergence on the lensing mask
-(corrected by the mean of mask^2) and C_L^{kk, fid} from CAMB (Planck 2018 best fit).
-Saved as (L, N_L, C_L^fid + N_L), the format read by apply_wiener_filter.
+Empirical noise spectrum of the Planck PR4 lensing reconstruction, used by the Wiener filter
+W_L = C_L^fid / (C_L^fid + N_L):
 
-The map is synthesised from the alm without pixel window, so its pseudo-C_L must
-NOT be divided by the pixel window.
+    N_L = C_L^data - C_L^fid,
+
+with C_L^data the pseudo-power spectrum of the PR4 minimum-variance convergence on the
+lensing mask (divided by the mean of the squared mask) and C_L^fid the convergence spectrum of
+the Planck 2018 best-fit LCDM cosmology (CAMB). N_L is smoothed over Delta L = 50 and clipped
+at zero. Output: (L, N_L, C_L^fid + N_L), in the folder of the PR4 lensing products.
 """
 #%% imports
 import healpy as hp
@@ -16,7 +15,9 @@ import numpy as np
 import camb
 from scipy.ndimage import uniform_filter1d
 
-LENS = '/home/ftoscano/Doctorado/Data/CMB/PLANCK/Lensing/'
+import settings
+
+LENS = settings.data('CMB', 'PLANCK', 'Lensing') + '/'
 nside = 2048
 lmax = 2048
 

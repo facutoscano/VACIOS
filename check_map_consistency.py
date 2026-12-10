@@ -1,8 +1,6 @@
 """
-check_map_consistency.py
-========================
-Consistency of the Planck lensing products used in the pipeline, relative to a
-reference reconstruction (PR3):
+Consistency of the Planck lensing products used in the pipeline, relative to a reference
+reconstruction (PR3):
 
   PLANCK_PR4, PLANCK_PR3, PLANCK_inhom, PLANCK_SZ, PLANCK_SZ_deproj : quadratic
       estimators (unbiased kappa, Wiener-filtered by the pipeline).
@@ -23,7 +21,7 @@ TEST B  Stack, on the voids of the pipeline, of the difference of the maps as th
         pipeline uses them (each with its effective filter):
         D = F_X kappa_X - F_ref kappa_ref, with randoms on D -> chi2 against 0.
 
-Usage (from the pipeline folder; void selection from Pipeline_voids.config):
+Usage (void selection from Pipeline_voids.config; output in <results>/checks/maps):
     python check_map_consistency.py
 """
 
@@ -40,21 +38,22 @@ from astropy import units as u
 
 import Functions_module as fm
 import S1_voids_parallel as s1
-import Pipeline_voids as PV          # sólo para copiar su config (no corre nada al importar)
+import Pipeline_voids as PV          # only its configuration is used (importing runs nothing)
+import settings
 
 config = {
-    'out_folder': '/home/ftoscano/Doctorado/Proyectos/WHVoidsCMB/Results/checks/maps/',
-    'ref':        'PLANCK_PR3',                       # referencia (mismo pipeline Planck 2018)
+    'out_folder': settings.results('checks', 'maps'),
+    'ref':        'PLANCK_PR3',                       # reference (Planck 2018 baseline)
     'maps_A':     ['PLANCK_CIBCOMB', 'PLANCK_SZ', 'PLANCK_SZ_DEPROJ', 'PLANCK_INHOM', 'PLANCK_PR4'],
     'map_B':      'PLANCK_CIBCOMB',                   # map differenced and stacked in test B
 
     # ---- test 0 ----
     'run_test0': True,
-    'act_map':   'CMB/ACT/kappa_act_dr6_baseline_ns512_WF.fits',   # relativo a data_folder
+    'act_map':   'CMB/ACT/kappa_act_dr6_baseline_ns512_WF.fits',   # relative to data_folder
 
     # ---- test A ----
     'run_testA':  True,
-    'clusters':   'CATALOGOS/WenHan_Clusters.dat',    # relativo a data_folder
+    'clusters':   'CATALOGOS/WenHan_Clusters.dat',    # relative to data_folder
     'clu_zmin': 0.1, 'clu_zmax': 0.6,
     'nside_A':    512,
     'lmax_A':     600,
@@ -63,7 +62,7 @@ config = {
     # ---- test B ----
     'run_testB':  True,
     'nside_B':    2048,
-    # selección de voids: la de Pipeline_voids.config (se pisan sólo estas claves)
+    # void selection: that of Pipeline_voids.config, with these keys replaced
     'pipeline_overrides': {'void_catalog': 'WH'},
 }
 
@@ -94,18 +93,18 @@ def _frac_power(cl, lo, hi):
 
 # ----------------------------------------------------------------------
 def test0(cfg, df):
-    print("\n=== TEST 0: ¿el corte de L de los espectros está en los mapas? ===")
+    print("\n=== TEST 0: is the L range of the likelihood present in the maps? ===")
     for key, (lo, hi) in (('PLANCK_PR4', (8, 400)), ('PLANCK_PR3', (8, 400))):
         sp = s1._map_spec(key, df)
         alm, lmax = _read_klm(sp['klm'])
         cl = hp.alm2cl(alm)
         flo, fhi = _frac_power(cl, lo, hi)
-        print(f"[0] {key:11s} klm (lmax={lmax}, SIN Wiener): potencia (2L+1)C_L en L<{lo}: {flo:.3f} | "
+        print(f"[0] {key:11s} klm (lmax={lmax}, no Wiener filter): power (2L+1)C_L at L<{lo}: {flo:.3f} | "
               f"L>{hi}: {fhi:.3f}")
         W = fm.apply_wiener_filter(alm.copy(), sp['nlkk'], lmax=sp['nside'])[1]
         clw = cl[:len(W)] * W ** 2
         flo, fhi = _frac_power(clw, lo, hi)
-        print(f"[0] {key:11s} klm CON Wiener (como en S1):                 L<{lo}: {flo:.3f} | L>{hi}: {fhi:.3f}")
+        print(f"[0] {key:11s} klm with Wiener filter (as in the pipeline):  L<{lo}: {flo:.3f} | L>{hi}: {fhi:.3f}")
     act = os.path.join(df, cfg['act_map'])
     if os.path.exists(act):
         m = hp.read_map(act, dtype=np.float64)
@@ -113,8 +112,8 @@ def test0(cfg, df):
         cl = hp.anafast(m * msk, lmax=3 * hp.get_nside(m) - 1) / np.mean(msk ** 2)
         flo, fhi = _frac_power(cl, 40, 763)
         print(f"[0] ACT WF map (nside {hp.get_nside(m)}):                         L<40: {flo:.3f} | L>763: {fhi:.3f}")
-    print("[0] Fracciones apreciables => el corte NO está en el mapa: aplicarlo sólo a Websky lo haría "
-          "MENOS parecido a los datos. Para cortar, cortar en los dos.")
+    print("[0] Non-negligible fractions mean the L cut is not in the maps: a cut must be applied to "
+          "data and Websky alike.")
 
 
 # ----------------------------------------------------------------------
@@ -127,12 +126,12 @@ def _cluster_map(cfg, df, nside):
     n = np.zeros(hp.nside2npix(nside))
     np.add.at(n, hp.ang2pix(nside, l, b, lonlat=True), 1.0)
     foot = fm.footprint_mask(l, b, output_nside=nside, footprint_nside=64)
-    print(f"[A] {len(l)} cúmulos WH en z=[{cfg['clu_zmin']},{cfg['clu_zmax']}); footprint fsky={foot.mean():.3f}")
+    print(f"[A] {len(l)} WH clusters at z=[{cfg['clu_zmin']},{cfg['clu_zmax']}); footprint fsky={foot.mean():.3f}")
     return n, foot
 
 
 def testA(cfg, df):
-    print("\n=== TEST A: normalización global vía cruce con cúmulos WH ===")
+    print("\n=== TEST A: relative transfer from the cross-correlation with WH clusters ===")
     ns, lmax = cfg['nside_A'], cfg['lmax_A']
     keys = [cfg['ref']] + [k for k in cfg['maps_A'] if k != cfg['ref']]
     specs = {k: s1._map_spec(k, df) for k in keys}
@@ -143,7 +142,7 @@ def testA(cfg, df):
     fsky, w2 = mask.mean(), np.mean(mask ** 2)
     nbar = n[mask > 0].mean()
     g = np.where(mask > 0, n / nbar - 1.0, 0.0)
-    print(f"[A] máscara común (todos los mapas x footprint WH): fsky={fsky:.3f}")
+    print(f"[A] common mask (all maps x WH footprint): fsky={fsky:.3f}")
 
     kmaps = {}
     for k in keys:
@@ -164,8 +163,8 @@ def testA(cfg, df):
         for lo, hi in zip(edges[:-1], edges[1:]):
             s = (L >= lo) & (L < hi)
             dg, rg = np.mean(c_dg[s]), np.mean(c_rg[s])
-            var_L = (c_dd[s] * cgg[s] + c_dg[s] ** 2) / ((2 * L[s] + 1) * fsky)   # Knox por L
-            sig = np.sqrt(np.sum(var_L)) / np.sum(s)                             # error de la media del bin
+            var_L = (c_dd[s] * cgg[s] + c_dg[s] ** 2) / ((2 * L[s] + 1) * fsky)   # Knox variance per L
+            sig = np.sqrt(np.sum(var_L)) / np.sum(s)                             # error of the bin mean
             A, eA = 1 + dg / rg, sig / abs(rg)
             line += f" | L[{lo},{hi}): A={A:5.2f}±{eA:4.2f}"
             rows.append((k, lo, hi, A, eA))
@@ -180,9 +179,9 @@ def testA(cfg, df):
     ax.set_xscale('log'); ax.set_xlabel('L'); ax.set_ylabel(rf"$A_X = C_L^{{\kappa_X g}}/C_L^{{\kappa_{{ref}} g}}$")
     ax.set_title(f"Transfer relative to {cfg['ref']} (cross with WH clusters)"); ax.legend(fontsize=8)
     ax.grid(alpha=0.3)
-    out = os.path.join(cfg['out_folder'], 'testA_amplitud_vs_cumulos.pdf')
+    out = os.path.join(cfg['out_folder'], 'testA_amplitude_vs_clusters.pdf')
     fig.savefig(out, bbox_inches='tight'); plt.close(fig)
-    print(f"[A] figura: {out}")
+    print(f"[A] figure: {out}")
     print("[A] A~1 for unbiased reconstructions; for PLANCK_CIBcomb A_X(L) is its transfer function.")
 
 

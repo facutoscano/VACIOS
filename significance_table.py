@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-significance_table.py -- detection statistics of the WHVoidsCMB lensing profiles.
+Detection statistics of the stacked lensing profiles (the detection table of the paper).
 
 For every case in CONFIG['cases'] it computes, with the net profile of the pipeline
 (profile - <randoms>) and for each covariance in CONFIG['covariances']:
@@ -34,6 +34,8 @@ import os
 import numpy as np
 from scipy.stats import chi2 as chi2_dist, norm
 
+import settings
+
 _here = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location('paper_figures', os.path.join(_here, 'paper_figures.py'))
 pf = importlib.util.module_from_spec(_spec)
@@ -41,9 +43,9 @@ _spec.loader.exec_module(pf)
 
 # =====================================================================================
 CONFIG = {
-    'data_dir':   '/home/ftoscano/Doctorado/Proyectos/WHVoidsCMB/Results/lensing',
-    'websky_dir': '/home/ftoscano/Doctorado/Proyectos/WHVoidsCMB/Results/websky/lensing',
-    'out_dir':    '/home/ftoscano/Doctorado/Proyectos/WHVoidsCMB/Results/paper_figures',
+    'data_dir':   settings.results('lensing'),
+    'websky_dir': settings.results('websky', 'lensing'),
+    'out_dir':    settings.results('paper_figures'),
     'out_name':   'significance_table',
 
     'selection': 'merge100e8f0.4_z0.1-0.5_r35-70_maxRv2.5_d23all',

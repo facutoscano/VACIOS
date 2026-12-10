@@ -1,4 +1,12 @@
+"""
+Single void catalogue from the multi-seed Sparkling runs.
 
+Sparkling places its candidate spheres from random seeds, so every run is one realization of
+the catalogue. The void centres of all the realizations are grouped in comoving space with
+DBSCAN: a group (one void) must contain centres from at least a fraction `min_frac` of the
+seeds within a linking length `eps_mpch`, much smaller than the void radius. Each void takes
+the mean direction, redshift and radius of its members; isolated centres are discarded.
+"""
 import numpy as np
 import pandas as pd
 from sklearn.cluster import DBSCAN
@@ -12,10 +20,11 @@ COLS_MULTISEED = ['R_void', 'l', 'b', 'z', 'x', 'y', 'z_cart',
 def load_seed_catalogs(path_template, n_seeds, cols=COLS_MULTISEED,
                        base_filter=None):
     """
-    path_template : str con un campo {:03d}, e.g.
-        '/.../WenHan_voids_z0.6/voids_z0.6_{:03d}.dat'  (1-indexado)
-    base_filter   : callable(df)->df aplicado POR semilla (cortes z, R,
-                    completeness, etc.). Si None, no filtra.
+    Concatenate the catalogues of n_seeds Sparkling runs.
+
+    path_template : file name with a {:03d} field for the seed number (starting at 1).
+    base_filter   : optional callable(df) -> df applied to each seed (redshift, radius or
+                    completeness cuts).
     """
     frames = []
     for s in range(n_seeds):
@@ -27,12 +36,12 @@ def load_seed_catalogs(path_template, n_seeds, cols=COLS_MULTISEED,
         df['seed'] = s
         frames.append(df)
     out = pd.concat(frames, ignore_index=True)
-    print(f"[seed_merge] {n_seeds} semillas cargadas -> {len(out)} voids (pre-merge).")
+    print(f"[seed_merge] {n_seeds} seeds loaded -> {len(out)} voids before merging.")
     return out
 
 
 def _radec_to_cart_comoving(l, b, z, h=None):
-    """l,b [deg] galácticas, z -> (x,y,z) comóvil en Mpc/h."""
+    """Galactic (l, b) [deg] and redshift -> comoving Cartesian position [Mpc/h] (Planck 2018)."""
     if h is None:
         h = Planck18.h
     chi = Planck18.comoving_distance(z).value * h        # Mpc/h
@@ -47,17 +56,17 @@ def merge_seeds(df, eps_mpch=8.0, min_frac=0.2, n_seeds=None,
     """
     Parameters
     ----------
-    df              : DataFrame concatenado (salida de load_seed_catalogs).
-    eps_mpch        : radio de linking de DBSCAN en Mpc/h. EMPEZAR CHICO.
-    min_frac        : fracción mínima de semillas para considerar el void robusto
+    df              : concatenated catalogue (output of load_seed_catalogs).
+    eps_mpch        : DBSCAN linking length [Mpc/h].
+    min_frac        : minimum fraction of the seeds in which a void must be found
                       (min_samples = round(min_frac * n_seeds)).
-    use_catalog_xyz : usar columnas x,y,z_cart del catálogo (se asumen comóvil
-                      Mpc/h). Si False, recomputa desde (l,b,z) -> cross-check útil.
+    use_catalog_xyz : use the comoving x, y, z_cart columns of the catalogue; if False, the
+                      positions are recomputed from (l, b, z).
 
     Returns
     -------
-    merged : DataFrame con un void por fila (l,b,z,R_void promediados + diagnósticos).
-    labels : etiqueta de grupo DBSCAN por punto original (-1 = ruido).
+    merged : one void per row (mean l, b, z, R_void, and the scatter among the seeds).
+    labels : DBSCAN group of each input centre (-1 = discarded).
     """
     if n_seeds is None:
         n_seeds = df['seed'].nunique()
@@ -106,25 +115,18 @@ def merge_seeds(df, eps_mpch=8.0, min_frac=0.2, n_seeds=None,
 
     merged = pd.DataFrame(rows)
     if len(merged):
-        print(f"[seed_merge] Catálogo final: {len(merged)} voids. "
-              f"Mediana semillas/void = {np.median(merged['n_seed_members']):.0f}; "
-              f"R_void scatter medio = {np.nanmean(merged['R_void_std']):.2f} Mpc/h.")
+        print(f"[seed_merge] Final catalogue: {len(merged)} voids. "
+              f"Median seeds per void = {np.median(merged['n_seed_members']):.0f}; "
+              f"mean R_void scatter = {np.nanmean(merged['R_void_std']):.2f} Mpc/h.")
     return merged, labels
 
 
 def weight_map_mollview(df, nside=128, outpath=None,
                         title="Voids Centre Density"):
     """
-    DIAGNÓSTICO VISUAL (no es la deduplicación).
-
-    Pinta en un mollview cuántos centros de void (de TODAS las semillas) caen en
-    cada píxel. Sirve para ver de un vistazo qué tan concentrado/repetible es el
-    recentrado.
-
-    OJO: es una proyección ANGULAR -> colapsa la dirección LOS (z). Dos voids a
-    igual (l,b) y distinto z se superponen en el mismo píxel. Por eso NO sirve
-    para seleccionar cúmulos en una cáscara 2.5D: para el catálogo usar
-    merge_seeds() (clustering en 3D comóvil). Esto es sólo inspección.
+    Diagnostic sky map of the number of void centres (all seeds) per pixel, showing how
+    reproducible the void positions are. It is an angular projection (voids at different
+    redshifts overlap), so it is only for inspection; the catalogue is built by merge_seeds.
     """
     import matplotlib.pyplot as plt
     npix = hp.nside2npix(nside)
@@ -138,24 +140,23 @@ def weight_map_mollview(df, nside=128, outpath=None,
     if outpath:
         plt.savefig(outpath, dpi=200, bbox_inches='tight')
         plt.close()
-        print(f"[seed_merge] weight map guardado en {outpath}")
+        print(f"[seed_merge] weight map saved to {outpath}")
     occ = n_per_pix[n_per_pix > 0]
-    print(f"[seed_merge] (diag) píxeles ocupados={len(occ)}, "
-          f"mediana centros/píxel={np.median(occ):.1f} "
-          f"(comparar con n_seeds para intuir el recentrado).")
+    print(f"[seed_merge] (diag) occupied pixels={len(occ)}, "
+          f"median centres per pixel={np.median(occ):.1f} (compare with n_seeds).")
     return n_per_pix
 
 
 def sanity_report(merged):
-    """Diagnósticos rápidos para auditar la elección de eps."""
+    """Quick diagnostics of the choice of eps."""
     print("\n[seed_merge] === Sanity ===")
     print(f"  N voids                 : {len(merged)}")
-    print(f"  semillas/void  (min/med/max): "
+    print(f"  seeds per void (min/med/max): "
           f"{merged['n_seed_members'].min()}/"
           f"{int(np.median(merged['n_seed_members']))}/"
           f"{merged['n_seed_members'].max()}")
     susp = merged[merged['n_points'] > 1.5 * merged['n_seed_members']]
     if len(susp):
-        print(f"  (!) {len(susp)} voids con n_points >> n_semillas: posible "
-              f"fusión de voids distintos (bajá eps).")
-    print("  Si la mediana semillas/void << n_seeds, eps es muy chico (fragmenta).")
+        print(f"  (!) {len(susp)} voids with n_points >> n_seeds: possibly distinct voids "
+              f"merged together (reduce eps).")
+    print("  If the median seeds per void << n_seeds, eps is too small (voids are split).")

@@ -1,7 +1,5 @@
 """
-null_test_plots.py
-==================
-Visual check of the two null tests on the selection of Pipeline_voids.py:
+Visual check of the null tests on the selection of Pipeline_voids.py:
   1. rings of max_Rvoid*R_v around the voids (overlap of the stamps);
   2. rotated catalogues (longitude shifts) over the coverage region;
   3. three random realizations as drawn by the pipeline (same footprint and

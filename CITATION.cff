@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use VACIOS, please cite the paper and this software."
+title: "VACIOS: Void-Averaged Convergence In ObservationS"
+abstract: >-
+  Stacked CMB lensing convergence profiles of cosmic voids: void selection and multi-seed
+  merging, stacking of Planck and ACT lensing maps, random-based covariances, null tests,
+  the same measurement on the Websky simulation, and the figures of the paper.
+type: software
+authors:
+  - family-names: Toscano
+    given-names: Facundo
+    affiliation: "Instituto de Astronomía Teórica y Experimental (IATE), CONICET-UNC, Córdoba, Argentina"
+    email: facundo.toscano@mi.unc.edu.ar
+repository-code: "https://github.com/facutoscano/VACIOS"
+version: "1.0.0"
+keywords:
+  - cosmology
+  - cosmic voids
+  - CMB lensing
+  - large-scale structure

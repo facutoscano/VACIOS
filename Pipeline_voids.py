@@ -1,13 +1,27 @@
+"""
+VACIOS main pipeline: stacked CMB lensing convergence profiles of cosmic voids.
+
+Selects the voids of a catalogue (WH clusters or BOSS galaxies), stacks one or several
+CMB lensing convergence maps at their positions, subtracts the mean profile of random
+positions with the same redshifts, radii and footprint, and estimates the covariance from
+the random stacks and from a jackknife over the void sample. The analysis options are
+the `config` dictionary below (the values of the paper); paths and personal changes go in
+vacios_config.py (see settings.py).
+
+    python Pipeline_voids.py
+"""
 #%% Imports
 import sys
 import os
 import json
 import importlib
 
+import settings
+
 
 #%% Logger
 class DualLogger(object):
-    """stdout -> terminal + log; en el log cada línea lleva la hora (para ver dónde se va el tiempo)."""
+    """Copy stdout to a log file, with a time stamp on every line of the log."""
     def __init__(self, filepath):
         self.terminal = sys.stdout
         self.log = open(filepath, "w")
@@ -28,9 +42,8 @@ class DualLogger(object):
 
 #%% Config
 config = {
-    'main_folder': '/home/ftoscano/Doctorado/Proyectos/WHVoidsCMB/',
-    'data_folder': '/home/ftoscano/Doctorado/Data/',
-    'output_folder': '/home/ftoscano/Doctorado/Proyectos/WHVoidsCMB/Results/',
+    'data_folder': settings.PATHS['data_folder'],       # set in vacios_config.py
+    'output_folder': settings.PATHS['results_folder'],
 
     # ---------------- Data selection ----------------
     'cmb_map': 'PLANCK_PR4',            # one map:
@@ -63,7 +76,6 @@ config = {
     'profile_method': 'healpix',        # 'healpix': profile from the map pixels at their exact
                                         #            angular distance (independent of npix_stamp/rmin)
                                         # 'stamp'  : profile from the stacked gnomonic stamps
-                                        #            (previous method; same folders/caches as before)
     'npix_stamp': 400,                  # stamp side (capped so that the map is not oversampled);
                                         # with 'healpix' it only sets the stacked image
     'filter_mode': 'wiener',            # 'none' | 'gaussian' | 'wiener' (not applied to pre-filtered maps)
@@ -89,7 +101,7 @@ config = {
     'bkg_outer': (2.0, 2.5),            # r/R_v range used by 'outer'
 
     # ---------------- Cluster ----------------
-    'n_workers': 80,                    # worker processes (None = all available cores)
+    'n_workers': None,                  # worker processes (None = all available cores)
     'threads_per_worker': 1,            # BLAS/OpenMP threads per worker (total = n_workers x this);
                                         # the main process is capped at n_workers threads
 
@@ -97,6 +109,7 @@ config = {
     'run_step_1': True,
     'force_rerun': False,               # True: ignore the stacking cache
 }
+config.update(settings.ANALYSIS)        # personal changes (vacios_config.py)
 
 
 #%% Main

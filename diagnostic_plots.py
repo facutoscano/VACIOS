@@ -1,12 +1,9 @@
 """
-diagnostic_plots.py
-===================
-Diagnostic figures of the inputs of a lensing run. The selection, map, masks,
-coverage region and survey footprint are built with the SAME functions as
-S1_voids_parallel and from the config of Pipeline_voids.py, so what is drawn is
-what is stacked.
+Diagnostic figures of the inputs of a lensing run. The selection, map, masks, coverage
+region and survey footprint are built with the same functions and configuration as the
+pipeline, so what is drawn is what is stacked.
 
-Output in {output_folder}/Plots/ (PNG):
+Output in <results>/Plots/ (PNG):
   1. histograms of R_void and z of the selected sample(s);
   2. sky: voids (discs of their real size), coverage region (intersection of masks)
      and the region where random centres are drawn (coverage x survey footprint);

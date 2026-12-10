@@ -1,56 +1,39 @@
 #!/usr/bin/env python3
 """
-paper_figures.py -- figures for the WHVoidsCMB paper (CMB lensing around WH and BOSS voids).
+Figures of the paper (stacked CMB lensing convergence around WH and BOSS voids), in PDF and
+PNG, from the Data_FullRun_*.pkl files written by Pipeline_voids.py and Websky.py. The net
+profiles and covariances are recomputed with the same definitions as the pipeline. The
+statistics of every curve (chi^2 against zero and against Websky, significances, fit chi^2,
+posterior summaries) are written to figure_stats.txt next to the figures; no numbers are
+printed on the figures. Everything that changes a figure is in CONFIG below.
 
-Reads the `Data_FullRun_*.pkl` files written by S1_voids_parallel / Websky.py and builds
-the paper figures in PNG and PDF. Self-contained: needs only numpy, scipy and matplotlib
-(healpy/astropy/corner are NOT needed). The net profile and its errors are recomputed here with
-exactly the same definitions as `Functions_module.net_signal`.
-
-Usage
------
     python paper_figures.py                 # every figure in CONFIG['figures']
     python paper_figures.py --figs 2 8      # only some of them
-    python paper_figures.py --data_dir ... --websky_dir ... --out_dir ...
+    python paper_figures.py --list_fits     # which fit files each case uses, and a data check
 
-Everything that changes a figure lives in CONFIG below.
+Figures (numbered as in the paper)
+   1  Stacked PR4 convergence around the WH voids.
+   2  PR4 profiles of the WH and BOSS voids, with the S/N per bin.
+   3  ACT DR6 and PR4 on the common ACT x PR4 coverage (same voids).
+   4  WH profiles for the Planck lensing products on their common coverage.
+   5  Profile estimator: gnomonic stamps versus HEALPix pixels.
+   6  Concatenated versus merged multi-seed catalogue (needs a seed_mode='both' run).
+   7  Websky profiles: noiseless, PR4-like and template, PR4 and ACT footprints.
+   8  Data versus the Websky template on PR4.
+   9  Data versus the Websky template on the ACT x PR4 coverage.
+  10  Fits of the HSW and P13 void density profiles to the PR4 profiles.
+  11  Posteriors of delta_c and r_s for every sample (data and Websky).
+  12  Joint posterior of delta_c and r_s for WH x PR4 and the Websky template.
 
-Figures (numbered as in the paper)                                          width
--------
-  1  Stacked PR4 convergence around the WH voids, circles at 1 and 2 R_v.    column
-  2  PR4 profiles, WH | BOSS, S/N below.                                     page
-  3  ACT and PR4 on the ACT x PR4 coverage, WH | BOSS, S/N below.             page
-  4  WH profiles for every Planck lensing product on their common coverage.  column
-  5  Profile estimator: gnomonic stamps vs HEALPix pixels (stacked rows).     column
-  6  Concatenated vs merged multi-seed catalog (needs a seed_mode='both' run). column
-  7  Websky overview: noiseless, PR4-like and template, PR4 and ACT footprints. page
-  8  Data vs Websky template, PR4 (WH / BOSS rows), residual below.          column
-  9  Data vs Websky template, ACT x PR4 coverage (WH / BOSS rows).           column
- 10  Profile fits (HSW, P13): WH x PR4 | BOSS x PR4, residuals below.        page
- 11  Posteriors of delta_c and r_s (half-violins + median, 68%), every case.   column
- 12  68/95% contours of WH x PR4 with the Websky fits (needs the chains).     page
+Colours are fixed across figures: PR4 black, ACT vermillion, PR4 on the ACT coverage blue,
+Websky template bluish green, PR4-like Websky sky blue, noiseless Websky reddish purple;
+HSW olive and P13 wine.
 
-Colours are fixed across figures: data PR4 black, ACT vermillion, PR4 on the ACT coverage
-blue; the Websky TEMPLATE (noiseless kappa + PR4 Wiener filter) is always bluish green, the
-PR4-like Websky map sky blue, the noiseless unfiltered Websky reddish purple.
-
-Fits (Figs 10-12): Franco's files in CONFIG['fits']['dir'] (Results/fitted_profiles), found
-with CONFIG['fits']['pattern'] (default 'fitprofile_CMB_{case}_*.dat', case e.g. 'WH_PLANCK'):
-    6 columns: r, fit_P13, fit_HSW (100 points, to draw the curves) | r_res, residual_P13,
-    residual_HSW (the 18 bins, padded with nan), residual = data - model in kappa units;
-    footer: '# P13' / '# HSW' blocks with '# name = median +/- -lo, hi' (16/84% - median),
-    '(fixed)' parameters and '# chi^2 = ...'.
-  The data the fit used are reconstructed as model(r_res) + residual and compared with the run
-  drawn in the panel: a WARNING is issued if they differ (the fit and the figure would not be
-  on the same voids/mask). The chi^2 of each fit is recomputed with C^rand (Hartlap) and the
-  number of free parameters, and written to figure_stats.txt next to the one in the file.
-  Posterior samples (Figs 11-12): Franco's emcee HDF5 files fitting_<case>_*.hdf5 in
-  <fits dir>/chains (needs h5py and getdist; Gaussian KDE with the prior as boundary).
-  (An .npz with r, M_best[, M_lo, M_hi, M_chain, M_params] is also accepted.)
-
-A text file `figure_stats.txt` with the statistics of every curve drawn (chi^2 against
-zero, PTE, Gaussian-equivalent significance, chi^2 of data vs Websky, fits) is written next
-to the figures. Numbers are NOT printed on the figures.
+Profile fits (Figs 10-12) are read from CONFIG['fits']['dir'] (default
+<results>/fitted_profiles): fitprofile_<case>_*.dat files with the best-fit curves and the
+residuals at the 18 radial bins, and emcee chains fitting_<case>_*.hdf5 in its chains/
+sub-folder (Figs 11-12 need h5py and getdist). The data used by each fit are reconstructed
+from model + residual and checked against the profile drawn in the figure.
 """
 import argparse
 import glob
@@ -70,14 +53,16 @@ from matplotlib.colors import to_rgba
 from scipy.stats import chi2 as chi2_dist, norm
 from scipy.ndimage import gaussian_filter
 
+import settings
+
 # =====================================================================================
 # CONFIG
 # =====================================================================================
 CONFIG = {
     # ---- paths (milan01 layout: Results/lensing and Results/websky/lensing) ----------
-    'data_dir':   '/home/ftoscano/Doctorado/Proyectos/WHVoidsCMB/Results/lensing',
-    'websky_dir': '/home/ftoscano/Doctorado/Proyectos/WHVoidsCMB/Results/websky/lensing',
-    'out_dir':    '/home/ftoscano/Doctorado/Proyectos/WHVoidsCMB/Results/paper_figures',
+    'data_dir':   settings.results('lensing'),          # paths: vacios_config.py
+    'websky_dir': settings.results('websky', 'lensing'),
+    'out_dir':    settings.results('paper_figures'),
 
     # 6 needs a seed_mode='both' run; 11 needs the fit chains (skipped with a warning if absent)
     'figures': [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
@@ -190,7 +175,7 @@ CONFIG = {
 
     # ---- profile fits (Figs 10-12); file format in the module docstring -------------------
     'fits': {
-        'dir': '/home/ftoscano/Doctorado/Proyectos/WHVoidsCMB/Results/fitted_profiles',
+        'dir': settings.PATHS['fits_folder'],
         'pattern': 'fitprofile_{case}_z*.dat',        # {case} from the panels below
         'models': ['HSW', 'P13'],
         'linestyles': {'HSW': '-', 'P13': '--'},
@@ -1076,7 +1061,7 @@ def fig9():
 # Profile fits (Figs 10-12)
 # =====================================================================================
 def _parse_fit_dat(path):
-    """Franco's fitprofile_*.dat -> {model: dict}. See the module docstring."""
+    """fitprofile_*.dat -> {model: dict} (curves, residuals and the parameter summary of the footer)."""
     d = np.genfromtxt(path, comments='#')
     r, k_p13, k_hsw, r_res, res_p13, res_hsw = d.T[:6]
     m = np.isfinite(r_res)
@@ -1274,7 +1259,7 @@ def fig10():
 
 
 
-# ---- posterior samples (Figs 11-12): Franco's emcee HDF5 files ---------------------------------
+# ---- posterior samples (Figs 11-12): emcee HDF5 files ------------------------------------------
 _CHAINS = {}
 
 
@@ -1323,7 +1308,7 @@ def load_chain(case, M):
         col = flat[:, j]
         if f'{p}_lim' in att:
             ranges[p] = tuple(float(v) for v in att[f'{p}_lim'])
-        if f'{p}_median' in att:                      # Franco's numbers (same as the .dat footer)
+        if f'{p}_median' in att:                      # stored summary (same as the .dat footer)
             med = float(att[f'{p}_median'])
             lo, hi = (abs(float(v)) for v in att[f'{p}_err'])
             if abs(np.median(col) - med) > 0.1 * np.std(col):

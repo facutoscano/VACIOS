@@ -1,19 +1,8 @@
 """
-websky_maps_plot.py
-===================
-Figura 2x2 de Websky:
-  (1) voids de las N semillas FUSIONADOS con el mismo DBSCAN de la pipeline
-      (void_seed_merge.merge_seeds; cortes z, R, completeness por semilla, igual
-      que S1) -> discos de su tamaño angular real, o centros coloreados por z.
-  (2) kappa    (3) tSZ (Compton-y, escala log)    (4) ISW
-Los mapas se llevan a nside_plot (2048) con ud_grade SÓLO si vienen más finos
-(kap.fits suele estar en 4096); si vienen en <= nside_plot se dejan como están.
-
-Todo está en el frame cartesiano de la simulación (el mismo de (l,b) de los voids):
-no es galáctico, la grilla es sólo de referencia.
-
-Proyección Mollweide hecha a mano (healpy.projector.MollweideProj), igual que en
-diagnostic_plots.py, para no depender de que hp.mollview abra su propia figura.
+Sky maps of the Websky simulation: the merged Websky voids (discs of their angular size, or
+centres coloured by redshift) and the convergence, tSZ (Compton-y) and ISW maps, in the
+native frame of the simulation. The voids are merged from the seed catalogues with the same
+selection and DBSCAN settings as the pipeline.
 
     python websky_maps_plot.py
 """
@@ -27,37 +16,38 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.colors import LogNorm
 
+import settings
+
 config = {
-    'websky_folder': '/home/ftoscano/Doctorado/Data/MOCKS/Websky_data/',
-    'output_folder': '/home/ftoscano/Doctorado/Proyectos/WHVoidsCMB/Results/websky/Plots/',
+    'websky_folder': settings.PATHS['websky_folder'],
+    'output_folder': settings.results('websky', 'Plots'),
 
     # ---- voids ----
-    'seed_glob': 'websky_voids/*.dat',  # None -> usa 'single_file'
+    'seed_glob': 'websky_voids/*.dat',  # None -> use 'single_file'
     'single_file': 'voids_d-0.9.dat',
     'N_seeds': 100,
     'zmin': 0.1, 'zmax': 0.5,
     'rmin': 35.0, 'rmax': 70.0,
-    'completeness_min': 1.9,            # None -> sin corte
+    'completeness_min': 1.9,            # None -> no cut
     'cols': {'R_void': 0, 'l': 1, 'b': 2, 'z': 3, 'x': 4, 'y': 5, 'z_cart': 6,
-             'delta_23': 8, 'completeness': 11},                       # índices 0-based
+             'delta_23': 8, 'completeness': 11},                       # 0-based column indices
 
-    # ---- merge (mismos valores que en la pipeline) ----
+    # ---- merge (same values as in the pipeline) ----
     'merge_eps_mpch': 8.0,
     'merge_min_frac': 0.4,
-    'merge_use_catalog_xyz': True,      # xyz del catálogo (exactos en la cosmología de Websky).
-                                        # False recomputaría con Planck18 de vsm (dif. ~1e-3 Mpc/h)
+    'merge_use_catalog_xyz': True,      # comoving xyz of the catalogue (Websky cosmology)
 
-    'void_mode': 'discs',               # 'discs' (tamaño real, color = nº de discos superpuestos) |
-                                        # 'centers' (centros coloreados por z)
-    'size_factor': 1.0,                 # radio del disco en unidades de R_void
+    'void_mode': 'discs',               # 'discs' (angular size; colour = overlapping discs) |
+                                        # 'centers' (centres coloured by redshift)
+    'size_factor': 1.0,                 # disc radius in units of R_void
     'nside_disc': 1024,
 
-    # ---- mapas ----
+    # ---- maps (relative to websky_folder) ----
     'maps': {'kappa': 'CMB/kap.fits', 'tSZ': 'CMB/tsz_2048.fits', 'ISW': 'CMB/isw.fits'},
     'nside_plot': 2048,
-    'smooth_arcmin': {'kappa': 0.0, 'tSZ': 0.0, 'ISW': 0.0},   # sólo para mostrar
+    'smooth_arcmin': {'kappa': 0.0, 'tSZ': 0.0, 'ISW': 0.0},   # display only
 
-    'xsize': 2000,                      # ancho de la proyección [px]
+    'xsize': 2000,                      # width of the projection [px]
 }
 
 
@@ -69,7 +59,7 @@ def load_voids_merged(cfg):
     if cfg.get('seed_glob'):
         files = sorted(glob.glob(os.path.join(wf, cfg['seed_glob'])))
         if len(files) < cfg['N_seeds']:
-            raise FileNotFoundError(f"{len(files)} archivos con '{cfg['seed_glob']}' "
+            raise FileNotFoundError(f"{len(files)} files match '{cfg['seed_glob']}' "
                                     f"< N_seeds={cfg['N_seeds']}")
         files = files[:cfg['N_seeds']]
     else:
@@ -86,10 +76,10 @@ def load_voids_merged(cfg):
         frames.append(df[m].assign(seed=k))
     cat = pd.concat(frames, ignore_index=True)
     per_seed = cat.groupby('seed').size().reindex(range(len(files)), fill_value=0)
-    print(f"[voids] {len(files)} catálogos -> {len(cat)} detecciones "
-          f"(por semilla: media={per_seed.mean():.1f}, min={per_seed.min()}, max={per_seed.max()})")
+    print(f"[voids] {len(files)} catalogues -> {len(cat)} detections "
+          f"(per seed: mean={per_seed.mean():.1f}, min={per_seed.min()}, max={per_seed.max()})")
     if len(files) == 1:
-        print("[voids] una sola semilla: no hay nada que fusionar.")
+        print("[voids] a single seed: nothing to merge.")
         return cat, 1, per_seed.mean()
 
     import void_seed_merge as vsm
@@ -103,7 +93,7 @@ def load_voids_merged(cfg):
 
 
 # ----------------------------------------------------------------------
-# Mapas
+# Maps
 # ----------------------------------------------------------------------
 def load_map(path, nside_plot, smooth_arcmin=0.0):
     import healpy as hp
@@ -128,8 +118,7 @@ def project(m, xsize):
 
 
 def void_image(cat, cfg, h=0.68, Om=0.31):
-    """Discos de radio size_factor*R_void (ángulo con chi(z) de Websky), contando
-    cuántos discos cubren cada píxel."""
+    """Number of void discs (radius size_factor * R_void, Websky distances) covering each pixel."""
     import healpy as hp
     from astropy.cosmology import FlatLambdaCDM
     cosmo = FlatLambdaCDM(H0=100 * h, Om0=Om, Tcmb0=0.0)
@@ -142,7 +131,7 @@ def void_image(cat, cfg, h=0.68, Om=0.31):
         m[hp.query_disc(ns, v, max(t, 1e-4))] += 1.0
     img, proj = project(m, cfg['xsize'])
     inside = np.isfinite(img)
-    img[inside & (img <= 0)] = np.nan          # sólo donde hay voids
+    img[inside & (img <= 0)] = np.nan          # only where there are voids
     return img, inside, proj
 
 
@@ -174,7 +163,7 @@ def _log_limits(img):
 
 def make_figure(cfg, panels, out_path, title):
     """
-    panels: lista de 4 dicts {'img','extent','kind','label','title','proj', ...}
+    panels: 4 dicts {'img', 'extent', 'kind', 'label', 'title', 'proj', ...}
     kind in {'voids','sym','log'}.
     """
     fig, axes = plt.subplots(2, 2, figsize=(16, 9.2))
@@ -182,7 +171,7 @@ def make_figure(cfg, panels, out_path, title):
         img, ext = p['img'], p['extent']
         if p['kind'] == 'voids':
             ax.imshow(np.where(p['inside'], 1.0, np.nan), extent=ext, origin='lower',
-                      cmap='Greys', vmin=0, vmax=6)                    # fondo gris claro
+                      cmap='Greys', vmin=0, vmax=6)                    # light grey background
             if p.get('centers') is not None:
                 x, y, zc = p['centers']
                 im = ax.scatter(x, y, s=1.5, c=zc, cmap='viridis', lw=0)
@@ -206,15 +195,15 @@ def make_figure(cfg, panels, out_path, title):
     fig.tight_layout()
     fig.savefig(out_path, dpi=200, bbox_inches='tight')
     plt.close(fig)
-    print(f"[plot] guardado {out_path}")
+    print(f"[plot] saved {out_path}")
 
 
 def main(cfg=config):
     os.makedirs(cfg['output_folder'], exist_ok=True)
     cat, nfiles, per_seed = load_voids_merged(cfg)
 
-    title_v = (f"Voids merge ({nfiles} semillas, eps={cfg['merge_eps_mpch']:g}, "
-               f"min_frac={cfg['merge_min_frac']:g}): N={len(cat)}  [{per_seed:.0f}/semilla]")
+    title_v = (f"Merged voids ({nfiles} seeds, eps={cfg['merge_eps_mpch']:g}, "
+               f"min_frac={cfg['merge_min_frac']:g}): N={len(cat)}  [{per_seed:.0f}/seed]")
     if cfg['void_mode'] == 'centers':
         import healpy as hp
         proj = hp.projector.MollweideProj(xsize=cfg['xsize'])
@@ -225,13 +214,13 @@ def main(cfg=config):
     else:
         img, inside, proj = void_image(cat, cfg)
         vp = {'img': img, 'inside': inside,
-              'label': f"discos superpuestos ({cfg['size_factor']:g}" + r"$\times R_v$)"}
+              'label': f"overlapping discs ({cfg['size_factor']:g}" + r"$\times R_v$)"}
     vp.update({'extent': proj.get_extent(), 'proj': proj, 'kind': 'voids', 'title': title_v})
 
     panels = [vp]
     styles = {'kappa': ('sym', r'$\kappa$'),
               'tSZ':   ('log', r'Compton-$y$'),
-              'ISW':   ('sym', 'ISW (unidades del archivo)')}
+              'ISW':   ('sym', 'ISW (file units)')}
     for name, rel in cfg['maps'].items():
         m = load_map(os.path.join(cfg['websky_folder'], rel), cfg['nside_plot'],
                      cfg['smooth_arcmin'].get(name, 0.0))
@@ -248,7 +237,7 @@ def main(cfg=config):
            f"{nfiles}seeds_merge_eps{cfg['merge_eps_mpch']:g}_mf{cfg['merge_min_frac']:g}_"
            f"{cfg['void_mode']}")
     title = (rf"Websky  |  ${cfg['zmin']:g}\leq z<{cfg['zmax']:g}$,  "
-             rf"${cfg['rmin']:g}\leq R_v\leq{cfg['rmax']:g}$ Mpc/h  |  frame de la simulación")
+             rf"${cfg['rmin']:g}\leq R_v\leq{cfg['rmax']:g}$ Mpc/h  |  simulation frame")
     make_figure(cfg, panels, os.path.join(cfg['output_folder'], f"websky_voids_maps_{tag}.png"), title)
 
 
